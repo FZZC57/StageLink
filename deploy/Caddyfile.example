@@ -1,0 +1,4 @@
+# 替换为小组实际管理的域名。在同一台主机运行 Caddy 和 StageLink。
+stage.example.org {
+    reverse_proxy 127.0.0.1:3000
+}

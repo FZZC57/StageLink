@@ -1,0 +1,22 @@
+services:
+  stagelink:
+    build: .
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      NODE_ENV: ${NODE_ENV:-development}
+      SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-30000}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      INVITE_TTL_MINUTES: ${INVITE_TTL_MINUTES:-30}
+      HEARTBEAT_INTERVAL_MS: ${HEARTBEAT_INTERVAL_MS:-15000}
+      HEARTBEAT_TIMEOUT_MS: ${HEARTBEAT_TIMEOUT_MS:-45000}
+    volumes:
+      - activity-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  activity-data:

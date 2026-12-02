@@ -1,0 +1,174 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { Session } from '@stagelink/contracts';
+import { RoomConnection, phaseLabel } from '../realtime/connection';
+import { FormFeedback } from '../components/FormFeedback';
+import { dateTime } from '../components/format';
+import { Publish, ReadinessForm, StationsStatus, TaskList } from './Tasks';
+import { Stations } from './Stations';
+import { Records } from './Records';
+
+type View = 'overview' | 'stations' | 'records';
+
+export function Room({
+  session,
+  activityId,
+  back,
+}: {
+  session: Session;
+  activityId: string;
+  back: () => void;
+}) {
+  const connection = useMemo(() => new RoomConnection(activityId, session), [activityId, session]);
+  const state = useSyncExternalStore(connection.subscribe, connection.read);
+  const [view, setView] = useState<View>('overview');
+  useEffect(() => {
+    connection.start();
+    return () => connection.stop();
+  }, [connection]);
+  const snapshot = state.snapshot;
+  const manager = session.role === 'manager';
+  const station = snapshot?.stations.find((item) => item.id === session.stationId);
+  const blocked = state.phase !== 'live' || state.action !== 'idle';
+  return (
+    <main className={'workspace ' + (manager ? '' : 'station-workspace')}>
+      {manager && (
+        <button className="back" onClick={back}>
+          ← 全部活动
+        </button>
+      )}
+      <div className="page-heading">
+        <div>
+          <h1>
+            {(manager ? snapshot?.activity.name : station?.name) ||
+              (manager ? '活动工作台' : '岗位工作台')}
+          </h1>
+          {snapshot && (
+            <p className="activity-info">
+              {[
+                manager ? snapshot.activity.kind : snapshot.activity.name,
+                snapshot.activity.location,
+                snapshot.activity.startsAt ? dateTime(snapshot.activity.startsAt) : '',
+              ]
+                .filter(Boolean)
+                .join(' / ')}
+            </p>
+          )}
+        </div>
+        <span role="status" className={'connection ' + state.phase}>
+          <i />
+          {phaseLabel[state.phase]}
+        </span>
+      </div>
+      {snapshot && (
+        <nav className="room-tabs" aria-label="活动视图">
+          <button
+            aria-current={view === 'overview' ? 'page' : undefined}
+            onClick={() => setView('overview')}
+          >
+            {manager ? '现场总览' : '岗位任务'}
+          </button>
+          {manager && (
+            <button
+              aria-current={view === 'stations' ? 'page' : undefined}
+              onClick={() => setView('stations')}
+            >
+              岗位与邀请
+            </button>
+          )}
+          <button
+            aria-current={view === 'records' ? 'page' : undefined}
+            onClick={() => setView('records')}
+          >
+            执行记录
+          </button>
+        </nav>
+      )}
+      {state.phase === 'unauthorized' && (
+        <p role="alert" className="feedback error">
+          当前会话已失效，请退出后重新登录或使用新的岗位链接。
+        </p>
+      )}
+      {state.phase === 'offline' && (
+        <button className="secondary" onClick={connection.resume}>
+          立即重连
+        </button>
+      )}
+      <div className="action-note">
+        <FormFeedback message={state.feedback} error={state.failed} />
+        {state.action === 'unknown' && (
+          <div className="button-row">
+            <button
+              className="secondary"
+              onClick={connection.verifyResult}
+              disabled={state.phase !== 'live'}
+            >
+              核实结果
+            </button>
+            <button className="secondary" onClick={connection.retry} disabled={state.phase !== 'live'}>
+              用原请求重试
+            </button>
+            <button className="text-button" onClick={connection.stopRetrying}>
+              停止重试
+            </button>
+          </div>
+        )}
+      </div>
+      {!snapshot ? (
+        <p className="empty">正在等待服务器同步活动数据…</p>
+      ) : view === 'records' ? (
+        <Records snapshot={snapshot} />
+      ) : view === 'stations' && manager ? (
+        <Stations snapshot={snapshot} blocked={blocked} refresh={connection.resume} />
+      ) : manager ? (
+        <>
+          <div className="stats">
+            <div>
+              <span>终端在线</span>
+              <strong>
+                {snapshot.online.length}
+                <small> / {snapshot.stations.length}</small>
+              </strong>
+            </div>
+            <div>
+              <span>已准备岗位</span>
+              <strong>{snapshot.stations.filter((item) => item.readiness === 'READY').length}</strong>
+            </div>
+            <div>
+              <span>待确认指令</span>
+              <strong>{snapshot.tasks.filter((task) => task.state === 'PENDING').length}</strong>
+            </div>
+          </div>
+          <div className="columns">
+            <div className="stack">
+              <StationsStatus snapshot={snapshot} />
+              <TaskList
+                snapshot={snapshot}
+                stationMode={false}
+                blocked={blocked}
+                send={connection.send}
+              />
+            </div>
+            <Publish
+              stations={snapshot.stations}
+              blocked={blocked}
+              send={connection.send}
+              publishedId={state.publishedId}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="stack">
+          {station && (
+            <ReadinessForm
+              key={station.id + station.readiness + station.note}
+              station={station}
+              blocked={blocked}
+              send={connection.send}
+            />
+          )}
+          <TaskList snapshot={snapshot} stationMode blocked={blocked} send={connection.send} />
+        </div>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,220 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { BusinessEvent, Operation, Session, Station } from '@stagelink/contracts';
+import { recordEvent, requireActivity, requireManager, requireStation } from '../modules/activities.js';
+import type { Store } from '../persistence/store.js';
+import { DomainError, forbidden } from './errors.js';
+
+export interface Outcome {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  commandId?: string;
+}
+
+function expire(db: Store, activityId: string, commandId: string, stationId: string, now: number) {
+  db.run(
+    "UPDATE command_targets SET status='EXPIRED' WHERE command_id=? AND station_id=? AND status='PENDING'",
+    commandId,
+    stationId,
+  );
+  const task = db.one<{ content: string }>('SELECT content FROM commands WHERE id=?', commandId)!;
+  return recordEvent(
+    db,
+    activityId,
+    stationId,
+    'command.expired',
+    '逾期未确认 · ' + task.content,
+    now,
+    commandId,
+  );
+}
+
+export function expirePending(db: Store, now: number, activityId?: string) {
+  return db.write(() => {
+    const due = db.all<{ id: string; activityId: string; stationId: string }>(
+      `SELECT c.id,c.activity_id AS activityId,t.station_id AS stationId FROM command_targets t
+       JOIN commands c ON c.id=t.command_id WHERE t.status='PENDING' AND c.ack_deadline<=?
+       AND (? IS NULL OR c.activity_id=?)`,
+      now,
+      activityId ?? null,
+      activityId ?? null,
+    );
+    return due.map((row) => expire(db, row.activityId, row.id, row.stationId, now));
+  });
+}
+
+function publish(
+  db: Store,
+  op: Extract<Operation, { type: 'publish' }>,
+  now: number,
+  events: BusinessEvent[],
+): Outcome {
+  const { stationId, text, ackDeadline } = op.payload;
+  const station = requireStation(db, op.activityId, stationId);
+  if (ackDeadline != null && ackDeadline <= now)
+    throw new DomainError('DEADLINE_PASSED', '请设置将来的接单截止时间');
+  const id = randomUUID();
+  db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
+  db.run("INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)", op.activityId, id, stationId);
+  events.push(
+    recordEvent(db, op.activityId, stationId, 'command.published', station.name + ' · ' + text, now, id),
+  );
+  return { ok: true, commandId: id };
+}
+
+function reportReadiness(
+  db: Store,
+  op: Extract<Operation, { type: 'ready' }>,
+  station: Station,
+  now: number,
+  events: BusinessEvent[],
+): Outcome {
+  const { readiness } = op.payload;
+  const note = readiness === 'ISSUE' ? (op.payload.note ?? '') : '';
+  if (station.readiness !== readiness || station.note !== note) {
+    db.run('UPDATE stations SET readiness=?,note=? WHERE id=?', readiness, note, station.id);
+    const stateLabel = { NOT_READY: '未准备', READY: '已准备', ISSUE: '有问题' }[readiness];
+    events.push(
+      recordEvent(
+        db,
+        op.activityId,
+        station.id,
+        'station.readiness',
+        station.name + ' · ' + stateLabel + (note ? ' · ' + note : ''),
+        now,
+      ),
+    );
+  }
+  return { ok: true };
+}
+
+function recordReceipt(
+  db: Store,
+  op: Extract<Operation, { type: 'ack' | 'complete' }>,
+  station: Station,
+  now: number,
+  events: BusinessEvent[],
+): Outcome {
+  const commandId = op.payload.commandId;
+  const target = db.one<{ status: string; ackDeadline: number | null; text: string }>(
+    `SELECT t.status,c.ack_deadline AS ackDeadline,c.content AS text FROM command_targets t JOIN commands c ON c.id=t.command_id
+     WHERE t.activity_id=? AND t.command_id=? AND t.station_id=?`,
+    op.activityId,
+    commandId,
+    station.id,
+  );
+  if (!target) throw forbidden();
+  if (target.status === 'PENDING' && target.ackDeadline !== null && now >= target.ackDeadline) {
+    events.push(expire(db, op.activityId, commandId, station.id, now));
+    target.status = 'EXPIRED';
+  }
+  // A late first receipt must commit the expiry event together with its negative result.
+  if (target.status === 'EXPIRED')
+    return { ok: false, code: 'EXPIRED', message: '指令已过接单截止时间' };
+  if (op.type === 'ack' && target.status === 'PENDING') {
+    db.run(
+      "UPDATE command_targets SET status='ACKNOWLEDGED',acknowledged_at=? WHERE command_id=? AND station_id=?",
+      now,
+      commandId,
+      station.id,
+    );
+    events.push(
+      recordEvent(
+        db,
+        op.activityId,
+        station.id,
+        'command.acknowledged',
+        station.name + ' 确认收到 · ' + target.text,
+        now,
+        commandId,
+      ),
+    );
+  }
+  if (op.type === 'complete') {
+    if (target.status === 'PENDING') throw new DomainError('INVALID_STATE', '请先人工确认收到指令', 409);
+    if (target.status === 'ACKNOWLEDGED') {
+      db.run(
+        "UPDATE command_targets SET status='COMPLETED',completed_at=? WHERE command_id=? AND station_id=?",
+        now,
+        commandId,
+        station.id,
+      );
+      events.push(
+        recordEvent(
+          db,
+          op.activityId,
+          station.id,
+          'command.completed',
+          station.name + ' 报告完成 · ' + target.text,
+          now,
+          commandId,
+        ),
+      );
+    }
+  }
+  return { ok: true, commandId };
+}
+
+function change(
+  db: Store,
+  op: Operation,
+  session: Session,
+  now: number,
+  events: BusinessEvent[],
+): Outcome {
+  if (op.type === 'publish') {
+    requireManager(session);
+    return publish(db, op, now, events);
+  }
+  if (session.role !== 'station' || !session.stationId) throw forbidden();
+  const station = requireStation(db, op.activityId, session.stationId);
+  return op.type === 'ready'
+    ? reportReadiness(db, op, station, now, events)
+    : recordReceipt(db, op, station, now, events);
+}
+
+function operationKey(activityId: string, session: Session, requestId: string) {
+  return [activityId, session.role + '/' + session.actorId, requestId];
+}
+
+export function lookupOutcome(db: Store, activityId: string, session: Session, requestId: string) {
+  requireActivity(db, session, activityId);
+  const row = db.one<{ result: string }>(
+    'SELECT result FROM requests WHERE activity_id=? AND actor=? AND request_id=?',
+    ...operationKey(activityId, session, requestId),
+  );
+  if (!row) throw new DomainError('REQUEST_NOT_FOUND', '未查到这次操作的结果', 404);
+  return { type: 'result' as const, requestId, ...(JSON.parse(row.result) as Outcome) };
+}
+
+export function applyOperation(db: Store, op: Operation, session: Session, clock: () => number) {
+  return db.write(() => {
+    requireActivity(db, session, op.activityId);
+    const now = clock();
+    const params = operationKey(op.activityId, session, op.requestId);
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([op.type, Object.entries(op.payload).sort(([a], [b]) => a.localeCompare(b))]),
+      )
+      .digest('hex');
+    const previous = db.one<{ fingerprint: string; result: string }>(
+      'SELECT fingerprint,result FROM requests WHERE activity_id=? AND actor=? AND request_id=?',
+      ...params,
+    );
+    const events: BusinessEvent[] = [];
+    if (previous) {
+      if (previous.fingerprint !== fingerprint)
+        throw new DomainError('IDEMPOTENCY_CONFLICT', '请求编号已用于其他内容', 409);
+      return { result: JSON.parse(previous.result) as Outcome, events };
+    }
+    let result: Outcome;
+    try {
+      result = change(db, op, session, now, events);
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      result = { ok: false, code: error.code, message: error.message };
+    }
+    db.run('INSERT INTO requests VALUES(?,?,?,?,?)', ...params, fingerprint, JSON.stringify(result));
+    return { result, events };
+  });
+}

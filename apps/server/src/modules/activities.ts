@@ -1,0 +1,197 @@
+import { randomUUID } from 'node:crypto';
+import type { Activity, BusinessEvent, Session, Snapshot, Station, Task } from '@stagelink/contracts';
+import type { Store } from '../persistence/store.js';
+import { DomainError, forbidden } from '../domain/errors.js';
+
+const activityColumns = "id,name,type AS kind,location,NULLIF(starts_at,'') AS startsAt,description";
+const stationColumns = 'id,activity_id AS activityId,name,description,readiness,note';
+
+export function requireManager(session: Session) {
+  if (session.role !== 'manager') throw forbidden();
+}
+
+export function requireActivity(db: Store, session: Session, activityId: string) {
+  const activity = db.one<Activity & { ownerId: string }>(
+    'SELECT ' + activityColumns + ',owner_id AS ownerId FROM activities WHERE id=?',
+    activityId,
+  );
+  if (
+    !activity ||
+    (session.role === 'manager'
+      ? activity.ownerId !== session.actorId
+      : session.activityId !== activityId)
+  )
+    throw forbidden();
+}
+
+export function requireStation(db: Store, activityId: string, stationId: string) {
+  const station = db.one<Station>(
+    'SELECT ' + stationColumns + ' FROM stations WHERE id=? AND activity_id=?',
+    stationId,
+    activityId,
+  );
+  if (!station) throw forbidden();
+  return station;
+}
+
+export function recordEvent(
+  db: Store,
+  activityId: string,
+  stationId: string | null,
+  type: string,
+  summary: string,
+  now: number,
+  commandId?: string,
+): BusinessEvent {
+  const seq = db.one<{ seq: number }>(
+    'UPDATE activities SET seq=seq+1 WHERE id=? RETURNING seq',
+    activityId,
+  )!.seq;
+  const event = {
+    eventId: randomUUID(),
+    activityId,
+    seq,
+    serverTime: now,
+    type,
+    payload: { stationId, summary, commandId },
+  };
+  db.run(
+    'INSERT INTO events VALUES(?,?,?,?,?,?,?)',
+    event.eventId,
+    activityId,
+    seq,
+    stationId,
+    type,
+    now,
+    JSON.stringify(event.payload),
+  );
+  return event;
+}
+
+export function listActivities(db: Store, session: Session) {
+  requireManager(session);
+  return db.all<Activity>(
+    'SELECT ' + activityColumns + ' FROM activities WHERE owner_id=? ORDER BY rowid DESC',
+    session.actorId,
+  );
+}
+
+export type ActivityInput = Pick<Activity, 'name' | 'kind' | 'location' | 'startsAt' | 'description'>;
+export function createActivity(db: Store, owner: Session, input: ActivityInput, now: number) {
+  requireManager(owner);
+  const activity: Activity = { id: randomUUID(), ...input };
+  db.write(() => {
+    db.run(
+      'INSERT INTO activities(id,owner_id,name,type,location,starts_at,description) VALUES(?,?,?,?,?,?,?)',
+      activity.id,
+      owner.actorId,
+      input.name,
+      input.kind,
+      input.location,
+      input.startsAt ?? '',
+      input.description,
+    );
+    recordEvent(db, activity.id, null, 'activity.created', '创建活动「' + input.name + '」', now);
+  });
+  return activity;
+}
+
+export function createStation(
+  db: Store,
+  session: Session,
+  activityId: string,
+  name: string,
+  description: string,
+  now: number,
+) {
+  requireManager(session);
+  requireActivity(db, session, activityId);
+  return db.write(() => {
+    if (db.one('SELECT id FROM stations WHERE activity_id=? AND name=?', activityId, name)) {
+      throw new DomainError('DUPLICATE_STATION', '本活动已存在同名岗位', 409);
+    }
+    const station: Station = {
+      id: randomUUID(),
+      activityId,
+      name,
+      description,
+      readiness: 'NOT_READY',
+      note: '',
+    };
+    db.run(
+      'INSERT INTO stations VALUES(?,?,?,?,?,?)',
+      station.id,
+      activityId,
+      name,
+      description,
+      station.readiness,
+      '',
+    );
+    const event = recordEvent(
+      db,
+      activityId,
+      station.id,
+      'station.created',
+      '新增岗位「' + name + '」',
+      now,
+    );
+    return { station, event };
+  });
+}
+
+export function listEvents(
+  db: Store,
+  activityId: string,
+  session: Session,
+  beforeSeq?: number,
+  limit = 100,
+) {
+  requireActivity(db, session, activityId);
+  const rows = db.all<Omit<BusinessEvent, 'payload'> & { payload: string }>(
+    `SELECT event_id AS eventId, activity_id AS activityId,seq,server_time AS serverTime,type,payload
+     FROM events WHERE activity_id=? AND (? IS NULL OR station_id=?) AND seq<?
+     ORDER BY seq DESC LIMIT ?`,
+    activityId,
+    session.stationId,
+    session.stationId,
+    beforeSeq ?? Number.MAX_SAFE_INTEGER,
+    limit,
+  );
+  return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) as BusinessEvent['payload'] }));
+}
+
+export function snapshot(db: Store, activityId: string, session: Session, online: string[]): Snapshot {
+  return db.read(() => {
+    requireActivity(db, session, activityId);
+    const activity = db.one<Activity>(
+      'SELECT ' + activityColumns + ' FROM activities WHERE id=?',
+      activityId,
+    )!;
+    const stations = db.all<Station>(
+      'SELECT ' +
+        stationColumns +
+        ' FROM stations WHERE activity_id=? AND (? IS NULL OR id=?) ORDER BY rowid',
+      activityId,
+      session.stationId,
+      session.stationId,
+    );
+    const tasks = db.all<Task>(
+      `SELECT c.id,t.station_id AS stationId,c.content AS text,c.ack_deadline AS ackDeadline,
+       t.status AS state,c.created_at AS createdAt,t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt
+       FROM commands c JOIN command_targets t ON c.id=t.command_id
+       WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC`,
+      activityId,
+      session.stationId,
+      session.stationId,
+    );
+    const throughSeq = db.one<{ seq: number }>('SELECT seq FROM activities WHERE id=?', activityId)!.seq;
+    return {
+      activity,
+      stations,
+      tasks,
+      events: listEvents(db, activityId, session),
+      throughSeq,
+      online: online.filter((id) => stations.some((s) => s.id === id)),
+    };
+  });
+}

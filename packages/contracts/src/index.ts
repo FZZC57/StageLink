@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+const id = z.string().min(1).max(128);
+const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const name = z.string().trim().min(1).max(80);
+const description = z.string().trim().max(400);
+export const readinessSchema = z.enum(['NOT_READY', 'READY', 'ISSUE']);
+export const taskStateSchema = z.enum(['PENDING', 'ACKNOWLEDGED', 'COMPLETED', 'EXPIRED']);
+
+export const activityInputSchema = z
+  .object({
+    name,
+    kind: z.string().trim().max(80).default(''),
+    location: z.string().trim().max(160).default(''),
+    startsAt: z.string().datetime({ offset: true }).nullable().default(null),
+    description: description.default(''),
+  })
+  .strict();
+export const stationInputSchema = z.object({ name, description: description.default('') }).strict();
+export const loginSchema = z
+  .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
+  .strict();
+export const joinSchema = z.object({ token: z.string().min(1).max(256) }).strict();
+
+export const activitySchema = activityInputSchema.extend({ id });
+export const stationSchema = stationInputSchema.extend({
+  id,
+  activityId: id,
+  readiness: readinessSchema,
+  note: z.string(),
+});
+export const taskSchema = z.object({
+  id,
+  stationId: id,
+  text: z.string(),
+  ackDeadline: timestamp.nullable(),
+  state: taskStateSchema,
+  createdAt: timestamp,
+  acknowledgedAt: timestamp.nullable(),
+  completedAt: timestamp.nullable(),
+});
+export const sessionSchema = z.object({
+  actorId: id,
+  role: z.enum(['manager', 'station']),
+  activityId: id.nullable(),
+  stationId: id.nullable(),
+});
+
+const envelope = z.object({ protocolVersion: z.literal(1), requestId: id, activityId: id });
+const commandTarget = z.object({ commandId: id }).strict();
+const publish = envelope
+  .extend({
+    type: z.literal('publish'),
+    payload: z
+      .object({
+        stationId: id,
+        text: z.string().trim().min(1).max(1000),
+        ackDeadline: timestamp.nullable().optional(),
+      })
+      .strict(),
+  })
+  .strict();
+const ready = envelope
+  .extend({
+    type: z.literal('ready'),
+    payload: z
+      .object({
+        readiness: readinessSchema,
+        note: z.string().trim().max(300).optional(),
+      })
+      .strict(),
+  })
+  .strict();
+const ack = envelope.extend({ type: z.literal('ack'), payload: commandTarget }).strict();
+const complete = envelope.extend({ type: z.literal('complete'), payload: commandTarget }).strict();
+
+export const operationSchema = z.discriminatedUnion('type', [publish, ready, ack, complete]);
+export const clientMessageSchema = z.union([
+  operationSchema,
+  z.object({ type: z.literal('sync') }).strict(),
+]);
+export const businessEventSchema = z.object({
+  eventId: id,
+  type: z.string(),
+  activityId: id,
+  seq: timestamp,
+  serverTime: timestamp,
+  payload: z.object({ stationId: id.nullable(), commandId: id.optional(), summary: z.string() }),
+});
+export const snapshotSchema = z.object({
+  activity: activitySchema,
+  stations: z.array(stationSchema),
+  tasks: z.array(taskSchema),
+  events: z.array(businessEventSchema),
+  throughSeq: timestamp,
+  online: z.array(id),
+});
+export const resultSchema = z.object({
+  type: z.literal('result'),
+  requestId: id,
+  ok: z.boolean(),
+  code: z.string().optional(),
+  message: z.string().optional(),
+  commandId: id.optional(),
+});
+export const serverMessageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('snapshot'), snapshot: snapshotSchema }),
+  z.object({ type: z.literal('event'), event: businessEventSchema }),
+  resultSchema,
+]);
+
+export type Activity = z.infer<typeof activitySchema>;
+export type Station = z.infer<typeof stationSchema>;
+export type Task = z.infer<typeof taskSchema>;
+export type Readiness = z.infer<typeof readinessSchema>;
+export type TaskState = z.infer<typeof taskStateSchema>;
+export type Session = z.infer<typeof sessionSchema>;
+export type Operation = z.infer<typeof operationSchema>;
+export type ClientMessage = z.infer<typeof clientMessageSchema>;
+export type ServerMessage = z.infer<typeof serverMessageSchema>;
+export type BusinessEvent = z.infer<typeof businessEventSchema>;
+export type Snapshot = z.infer<typeof snapshotSchema>;
+export type OperationResult = z.infer<typeof resultSchema>;
