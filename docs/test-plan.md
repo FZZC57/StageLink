@@ -11,6 +11,19 @@
 | R7 恢复 | 丢回复后重新打开数据库、原编号取回结果；保留连接时丢推送，等周期快照补偿。故障注入使事务失败后核对数据。 |
 | R8 浏览器 | 正常入口登录、创建活动岗位、复制链接、独立上下文加入，手机视口人工确认、刷新、报告完成，负责人查记录。 |
 
+## v0.2 多岗位发令
+
+以下均使用虚构活动和岗位；执行结果和运行环境写入 [测试实录](test-report.md)，验收条件本身不代表已通过。
+
+| 原有限制与验收目标 | 自动化入口与证据 |
+| --- | --- |
+| 发布入口只接受一个岗位；现在同时选签到岗和引导岗，一条指令有两条回执，仍可只选一个岗位。 | [浏览器流程](../tests/browser/field-workflow.spec.ts)保留原单岗位流程，新增「多岗位发令保留同一指令的独立回执，刷新后仍按岗位显示」；检查一次 publish、相同 commandId、不同 stationId，以及空选禁发。 |
+| 任一目标无效不能部分分发；中途写库失败不能留下半条指令。 | [领域测试](../tests/domain/multi-station.test.ts)检查不存在/跨活动目标，以及第二目标、第二事件写入失败后 commands、command_targets、events、requests 和活动水位。业务拒绝可保存失败结果，数据库错误须全部回滚。 |
+| 回复丢失后重试不能把多岗位分发变成多条指令。 | [领域测试](../tests/domain/multi-station.test.ts)检查重启、目标顺序重排、单元素新旧字段等价、省略/null 期限及旧库指纹；[集成测试](../tests/integration/multi-station.test.ts)截断回复后重启，核实原编号、同一个 commandId 和各目标一条记录，改变目标/文字/期限应冲突。 |
+| 总控须分清同一指令的各岗状态，岗位仅能读写自己的目标。 | [领域测试](../tests/domain/multi-station.test.ts)检查独立完成和过期；[集成测试](../tests/integration/multi-station.test.ts)检查授权快照、记录、推送与回执；[浏览器流程](../tests/browser/field-workflow.spec.ts)检查 A 完成、B 待确认，总控和岗位刷新后仍正确。 |
+| 协议不能接受歧义目标，旧调用应继续使用。 | [领域测试](../tests/domain/multi-station.test.ts)覆盖空列表、重复、超过 50 个、同时提供新旧目标字段等无效输入；[集成测试](../tests/integration/multi-station.test.ts)保留旧 stationId 请求回归。 |
+| 待核实的多岗位操作能沿用原请求。 | [浏览器流程](../tests/browser/field-workflow.spec.ts)的「多岗位发令回复丢失，刷新后只读核实 / 人工重试」检查原 requestId 和两条岗位回执；不能以只看最大 seq 替代目标集合检查。 |
+
 ## 真实设备待测清单
 
 1. 记录系统、浏览器及版本、网络类型、服务地址和配置，然后用电脑与手机互访健康接口。网络策略阻断时换经允许的测试网络。

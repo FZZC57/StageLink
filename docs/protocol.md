@@ -2,23 +2,35 @@
 
 浏览器在已有会话的情况下升级 `/ws?activityId=<活动ID>`。服务端在升级阶段检查 Cookie、Origin 和该身份对活动的访问权，写操作再次检查。每条业务消息为一个 UTF-8 JSON 文本帧，限 8192 字节。定义与两端运行时校验见 [contracts](../packages/contracts/src/index.ts)。
 
+v0.2 扩展 `publish.payload` 支持多岗位，`protocolVersion` 继续为 1；服务端保留旧单岗位载荷。以下 ID 和业务内容均为虚构示例。
+
 ```json
 {"protocolVersion":1,"type":"publish","requestId":"b2c114a0-9f31-43b3-95ab-f64036822c98","activityId":"activity-a","payload":{"stationId":"station-1","text":"请核对签到名单","ackDeadline":null}}
 ```
 
+```json
+{"protocolVersion":1,"type":"publish","requestId":"8c182b7d-cc94-45d2-88ac-40bac23e682d","activityId":"activity-a","payload":{"stationIds":["station-1","station-2"],"text":"请确认入口准备情况","ackDeadline":null}}
+```
+
 | 客户端 type | payload | 操作人、结果 |
 | --- | --- | --- |
-| publish | stationId、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建指令及目标，返回 commandId |
+| publish | stationId 或 stationIds（二选一）、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建一条指令及所有目标，返回一个 commandId |
 | ready | readiness，可选 note | 本岗位；NOT_READY / READY / ISSUE，问题说明随 ISSUE 保存 |
 | ack | commandId | 本岗位人工确认 |
 | complete | commandId | 已确认的本岗位人工报告完成 |
 | sync | 整帧为 `{"type":"sync"}` | 请求本身份的全量视图 |
+
+`stationIds` 为 1–50 个不重复的岗位 ID，不能与 `stationId` 同时出现；空列表、重复 ID、缺少目标或多余字段均不符合协议。单条消息仍受 8192 字节限制。目标必须全部属于本活动，任一不存在或跨活动目标导致整次业务拒绝，结果为 `ok:false, code:FORBIDDEN`，不会部分发布。所有合法目标、发布事件与请求结果在一个事务里提交；每个目标独立产生 `command.published` 事件。
+
+同一操作者在同一活动用原 `requestId` 重试时，目标列表顺序不影响幂等；省略期限与 `null` 等价，`stationIds:["station-1"]` 与 `stationId:"station-1"` 等价。服务端兼容升级前已保存的单岗位请求指纹。同编号改变目标集合、文字或期限，返回 `IDEMPOTENCY_CONFLICT`；同内容的原请求返回已有结果，不新增指令、目标或事件。首次业务拒绝也会保存结果；修正目标后需用新的请求编号。
 
 | 服务端 type | 附带字段 | 页面行为 |
 | --- | --- | --- |
 | snapshot | snapshot 中含 activity、stations、tasks、events、online、throughSeq | 接收当前连接的合法快照后替换视图，开放操作 |
 | event | event 中含 eventId、type、activityId、seq、serverTime、payload | 提示已提交的业务变化，服务端紧接着发送可见范围内的快照 |
 | result | requestId、ok，可选 commandId 或 code、message | 结束相应操作的等待。失败示例包括 EXPIRED、INVALID_STATE 和 IDEMPOTENCY_CONFLICT |
+
+`snapshot.tasks` 按「指令＋岗位」返回目标行，`task.id` 是 `commandId`。负责人可以收到相同 `id`、不同 `stationId` 的多行，必须用二者的组合区分回执；待确认数量按目标行统计。岗位只收到自己的目标行，`ack` / `complete` 仍只带 `commandId`，目标岗位来自服务端会话。签到岗完成同一指令时，引导岗的状态、确认时间和完成时间均独立保存。
 
 ```json
 {"type":"event","event":{"eventId":"event-7","type":"command.acknowledged","activityId":"activity-a","seq":7,"serverTime":1796200000000,"payload":{"stationId":"station-1","commandId":"command-1","summary":"入口签到 确认收到 · 请核对签到名单"}}}
@@ -37,4 +49,4 @@
 | 超时与重试 | 浏览器连接事件、SQLite 事务 | 内容指纹、请求结果持久化、条件转换 | 丢回复重启与重复操作测试 |
 | 状态恢复 | 有序帧、数据库读事务 | 过滤视图、同步水位、周期快照补偿 | 交错同步、丢推送与恢复测试 |
 
-v0.1 的恢复方式是完整快照。计划中的增量协议需要先定义授权流游标、客户端已应用 lastSeq、服务器 throughSeq 与保留窗口，明确超出窗口时回退全量，再比较不同数据量的代价。TCP 传输、底层帧编解码和操作系统 I/O 多路复用由运行时与依赖提供。
+v0.2 本轮继续使用完整快照和原请求核实，恢复后的多岗位状态按目标行读取。计划中的增量协议需要先定义授权流游标、客户端已应用 lastSeq、服务器 throughSeq 与保留窗口，明确超出窗口时回退全量，再比较不同数据量的代价。TCP 传输、底层帧编解码和操作系统 I/O 多路复用由运行时与依赖提供。
