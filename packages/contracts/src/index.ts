@@ -48,16 +48,27 @@ export const sessionSchema = z.object({
 
 const envelope = z.object({ protocolVersion: z.literal(1), requestId: id, activityId: id });
 const commandTarget = z.object({ commandId: id }).strict();
+export const MAX_COMMAND_TARGETS = 50;
+const publishFields = {
+  text: z.string().trim().min(1).max(1000),
+  ackDeadline: timestamp.nullable().optional(),
+};
 const publish = envelope
   .extend({
     type: z.literal('publish'),
-    payload: z
-      .object({
-        stationId: id,
-        text: z.string().trim().min(1).max(1000),
-        ackDeadline: timestamp.nullable().optional(),
-      })
-      .strict(),
+    payload: z.union([
+      z.object({ ...publishFields, stationId: id }).strict(),
+      z
+        .object({
+          ...publishFields,
+          stationIds: z
+            .array(id)
+            .min(1)
+            .max(MAX_COMMAND_TARGETS)
+            .refine((ids) => new Set(ids).size === ids.length, '目标岗位不能重复'),
+        })
+        .strict(),
+    ]),
   })
   .strict();
 const ready = envelope

@@ -49,16 +49,34 @@ function publish(
   now: number,
   events: BusinessEvent[],
 ): Outcome {
-  const { stationId, text, ackDeadline } = op.payload;
-  const station = requireStation(db, op.activityId, stationId);
+  const { text, ackDeadline } = op.payload;
+  // 所有岗位先核验，再写入：业务拒绝会保存为请求结果，不能留下部分分发。
+  const stations = targetIds(op.payload).map((stationId) =>
+    requireStation(db, op.activityId, stationId),
+  );
   if (ackDeadline != null && ackDeadline <= now)
     throw new DomainError('DEADLINE_PASSED', '请设置将来的接单截止时间');
   const id = randomUUID();
   db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
-  db.run("INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)", op.activityId, id, stationId);
-  events.push(
-    recordEvent(db, op.activityId, stationId, 'command.published', station.name + ' · ' + text, now, id),
-  );
+  for (const station of stations) {
+    db.run(
+      "INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)",
+      op.activityId,
+      id,
+      station.id,
+    );
+    events.push(
+      recordEvent(
+        db,
+        op.activityId,
+        station.id,
+        'command.published',
+        station.name + ' · ' + text,
+        now,
+        id,
+      ),
+    );
+  }
   return { ok: true, commandId: id };
 }
 
@@ -177,6 +195,34 @@ function operationKey(activityId: string, session: Session, requestId: string) {
   return [activityId, session.role + '/' + session.actorId, requestId];
 }
 
+type PublishPayload = Extract<Operation, { type: 'publish' }>['payload'];
+
+function targetIds(payload: PublishPayload) {
+  return ('stationIds' in payload ? [...payload.stationIds] : [payload.stationId]).sort();
+}
+
+function fingerprint(type: Operation['type'], payload: Operation['payload']) {
+  return createHash('sha256')
+    .update(JSON.stringify([type, Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))]))
+    .digest('hex');
+}
+
+function requestFingerprints(op: Operation) {
+  if (op.type !== 'publish') return [fingerprint(op.type, op.payload)];
+  const stationIds = targetIds(op.payload);
+  const payload = {
+    ...(stationIds.length === 1 ? { stationId: stationIds[0] } : { stationIds }),
+    text: op.payload.text,
+    ackDeadline: op.payload.ackDeadline ?? null,
+  };
+  const current = fingerprint(op.type, payload);
+  // v0.1 会区分缺省期限与 null。读取旧库时接受两种旧表示，保留原请求的重试能力。
+  if (stationIds.length === 1 && payload.ackDeadline === null) {
+    return [current, fingerprint(op.type, { stationId: stationIds[0], text: payload.text })];
+  }
+  return [current];
+}
+
 export function lookupOutcome(db: Store, activityId: string, session: Session, requestId: string) {
   requireActivity(db, session, activityId);
   const row = db.one<{ result: string }>(
@@ -192,18 +238,14 @@ export function applyOperation(db: Store, op: Operation, session: Session, clock
     requireActivity(db, session, op.activityId);
     const now = clock();
     const params = operationKey(op.activityId, session, op.requestId);
-    const fingerprint = createHash('sha256')
-      .update(
-        JSON.stringify([op.type, Object.entries(op.payload).sort(([a], [b]) => a.localeCompare(b))]),
-      )
-      .digest('hex');
+    const fingerprints = requestFingerprints(op);
     const previous = db.one<{ fingerprint: string; result: string }>(
       'SELECT fingerprint,result FROM requests WHERE activity_id=? AND actor=? AND request_id=?',
       ...params,
     );
     const events: BusinessEvent[] = [];
     if (previous) {
-      if (previous.fingerprint !== fingerprint)
+      if (!fingerprints.includes(previous.fingerprint))
         throw new DomainError('IDEMPOTENCY_CONFLICT', '请求编号已用于其他内容', 409);
       return { result: JSON.parse(previous.result) as Outcome, events };
     }
@@ -214,7 +256,7 @@ export function applyOperation(db: Store, op: Operation, session: Session, clock
       if (!(error instanceof DomainError)) throw error;
       result = { ok: false, code: error.code, message: error.message };
     }
-    db.run('INSERT INTO requests VALUES(?,?,?,?,?)', ...params, fingerprint, JSON.stringify(result));
+    db.run('INSERT INTO requests VALUES(?,?,?,?,?)', ...params, fingerprints[0], JSON.stringify(result));
     return { result, events };
   });
 }
