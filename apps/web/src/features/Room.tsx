@@ -134,7 +134,7 @@ export function Room({
               <strong>{snapshot.stations.filter((item) => item.readiness === 'READY').length}</strong>
             </div>
             <div>
-              <span>待确认指令</span>
+              <span>待确认回执</span>
               <strong>{snapshot.tasks.filter((task) => task.state === 'PENDING').length}</strong>
             </div>
           </div>

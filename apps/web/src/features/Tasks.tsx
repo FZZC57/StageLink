@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Snapshot, Station, Task } from '@stagelink/contracts';
+import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
 import { dateTime, readinessLabel, taskLabel } from '../components/format';
 
@@ -20,6 +21,7 @@ export function Publish({
   const submittedId = useRef<string | undefined>(undefined);
   const [text, setText] = useState('');
   const [deadline, setDeadline] = useState('');
+  const [stationIds, setStationIds] = useState(() => stations.slice(0, 1).map((station) => station.id));
   useEffect(() => {
     if (publishedId && publishedId === submittedId.current) {
       setText('');
@@ -29,12 +31,12 @@ export function Publish({
   }, [publishedId]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    if (stationIds.length === 0) return;
     submittedId.current = send({
       type: 'publish',
       payload: {
         text,
-        stationId: String(data.get('stationId')),
+        ...(stationIds.length === 1 ? { stationId: stationIds[0] } : { stationIds }),
         ackDeadline: deadline ? new Date(deadline).getTime() : null,
       },
     });
@@ -48,16 +50,35 @@ export function Publish({
         <p className="empty">请先在「岗位与邀请」中添加岗位。</p>
       ) : (
         <form onSubmit={submit}>
-          <label>
-            目标岗位
-            <select required name="stationId">
+          <fieldset className="target-stations" disabled={blocked}>
+            <legend>目标岗位（可多选）</legend>
+            <div className="target-choices">
               {stations.map((station) => (
-                <option key={station.id} value={station.id}>
-                  {station.name}
-                </option>
+                <label key={station.id}>
+                  <input
+                    type="checkbox"
+                    name="stationIds"
+                    value={station.id}
+                    checked={stationIds.includes(station.id)}
+                    disabled={
+                      !stationIds.includes(station.id) && stationIds.length >= MAX_COMMAND_TARGETS
+                    }
+                    onChange={(event) =>
+                      setStationIds((selected) =>
+                        event.target.checked
+                          ? [...selected, station.id]
+                          : selected.filter((id) => id !== station.id),
+                      )
+                    }
+                  />
+                  <span>{station.name}</span>
+                </label>
               ))}
-            </select>
-          </label>
+            </div>
+            <small>
+              已选 {stationIds.length} 个岗位，请选择 1–{MAX_COMMAND_TARGETS} 个；各岗位独立确认和完成。
+            </small>
+          </fieldset>
           <label>
             指令内容
             <textarea
@@ -68,7 +89,7 @@ export function Publish({
               disabled={blocked}
               onChange={(event) => setText(event.target.value)}
               maxLength={1000}
-              placeholder="写明需要该岗位完成的现场任务"
+              placeholder="写明需要所选岗位完成的现场任务"
             />
           </label>
           <label>
@@ -81,7 +102,7 @@ export function Publish({
               onChange={(event) => setDeadline(event.target.value)}
             />
           </label>
-          <button className="primary wide" disabled={blocked}>
+          <button className="primary wide" disabled={blocked || stationIds.length === 0}>
             发布指令
           </button>
         </form>
@@ -173,7 +194,12 @@ export function TaskList({
       ) : (
         <div className="task-list">
           {rows.map((task) => (
-            <article key={task.id + task.stationId} className="task">
+            <article
+              key={JSON.stringify([task.id, task.stationId])}
+              className="task"
+              data-command-id={task.id}
+              data-station-id={task.stationId}
+            >
               <div className="task-meta">
                 <span className={'pill ' + task.state}>{taskLabel[task.state]}</span>
                 <span>{snapshot.stations.find((s) => s.id === task.stationId)?.name}</span>
