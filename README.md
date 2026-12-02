@@ -46,7 +46,7 @@ macOS/Linux 同样在根目录运行 npm 命令，用 `cp .env.example .env` 复
 | `npm run lint` / `npm run typecheck` | ESLint 与严格 TypeScript 检查 |
 | `npm test` | 状态规则、真实 SQLite、HTTP 与 WebSocket 会话测试 |
 | `npm run build` | 检查类型，编译后端和浏览器静态文件 |
-| `npm run test:e2e` | 构建后以独立浏览器上下文验证单岗位、多岗位独立回执及丢回复重试 |
+| `npm run test:e2e` | 构建后以独立浏览器上下文验证单岗位、多岗位独立回执、服务重启、丢回复重试和岗位离线补收 |
 | `npm run test:smoke` | 构建后在临时目录验证迁移、初始化、登录、备份及恢复 |
 | `npm run db:backup -- ./activity-backup.sqlite` | 创建并检查 SQLite 一致备份，目标文件需为新文件 |
 | `npm start` | Fastify 从同一个地址提供构建后的网页、API 和 WS |

@@ -136,6 +136,21 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
     await expect(checkInTask).toContainText('已完成');
     await expect(guideTask).toContainText('待确认');
     await expect(pendingCount).toHaveText('1');
+    // 总控和两个岗位都保留原页面，等待服务重启后的新订阅快照。
+    const resynced = [manager, checkInWorker, guideWorker].map((page) =>
+      page.waitForEvent('websocket').then((socket) =>
+        socket.waitForEvent('framereceived', {
+          predicate: ({ payload }) => JSON.parse(String(payload)).type === 'snapshot',
+        }),
+      ),
+    );
+    await Promise.all([Promise.all(resynced), service.restart()]);
+    await expect(checkInTask).toContainText('已完成');
+    await expect(guideTask).toContainText('待确认');
+    await expect(checkInWorker.locator('.task')).toHaveCount(1);
+    await expect(checkInWorker.locator('.task')).toContainText('已完成');
+    await expect(guideWorker.locator('.task')).toHaveCount(1);
+    await expect(guideWorker.getByRole('button', { name: '确认收到' })).toBeEnabled();
     await manager.reload();
     await expect(managerTasks).toHaveCount(2);
     await expect(checkInTask).toContainText('已完成');
