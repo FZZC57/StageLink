@@ -9,6 +9,8 @@ import { InvitationLink, type Invite } from './InvitationLink';
 
 type StaffMember = Snapshot['staff'][number];
 
+const INVITATION_COLLAPSE_THRESHOLD = 3;
+
 function StationInvitations({
   activityId,
   station,
@@ -25,11 +27,34 @@ function StationInvitations({
   const [count, setCount] = useState('1');
   const [invitations, setInvitations] = useState<Record<string, Invite>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [listMode, setListMode] = useState<'auto' | 'open' | 'closed'>('auto');
   const [confirmWithdrawal, setConfirmWithdrawal] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const base = '/activities/' + activityId + '/stations/' + station.id + '/invitations';
+  const listId = 'member-invitations-' + station.id;
+  const arrivedCount = members.filter((member) => member.arrivedAt !== null).length;
+  const waitingCount = members.length - arrivedCount;
+  function isExpired(member: StaffMember) {
+    return serverTime !== null && member.inviteExpiresAt !== null && member.inviteExpiresAt <= serverTime;
+  }
+  const expiredCount = members.filter(isExpired).length;
+  const isListExpanded =
+    listMode === 'open' || (listMode === 'auto' && members.length <= INVITATION_COLLAPSE_THRESHOLD);
+  const previewMember =
+    !isListExpanded && expanded && invitations[expanded]
+      ? (members.find((member) => member.id === expanded) ?? null)
+      : null;
+  const visibleMembers = isListExpanded ? members : previewMember ? [previewMember] : [];
+  const hiddenCount = members.length - visibleMembers.length;
+
+  function collapseAll() {
+    setListMode('closed');
+    setExpanded(null);
+    setConfirmWithdrawal(null);
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setConfirmWithdrawal(null);
@@ -43,6 +68,9 @@ function StationInvitations({
         ...Object.fromEntries(response.invitations.map((invite) => [invite.memberId, invite])),
       }));
       setExpanded(response.invitations[0]?.memberId ?? null);
+      if (response.invitations.length > INVITATION_COLLAPSE_THRESHOLD) {
+        setListMode('auto');
+      }
       setNotice('已新增 ' + response.invitations.length + ' 份成员邀请，请逐人分发。');
     } catch (cause) {
       setError(errorMessage(cause));
@@ -94,7 +122,7 @@ function StationInvitations({
           {station.description && <p className="muted">{station.description}</p>}
         </div>
         <span className="count">
-          到岗 {members.filter((member) => member.arrivedAt !== null).length} / {members.length} 人
+          到岗 {arrivedCount} / {members.length} 人
         </span>
       </div>
       <form className="invitation-count" onSubmit={generate}>
@@ -117,90 +145,145 @@ function StationInvitations({
       {members.length === 0 ? (
         <p className="muted">尚未邀请成员。</p>
       ) : (
-        <ul className="member-invitations">
-          {members.map((member) => {
-            const invite = invitations[member.id];
-            const showLink = expanded === member.id && invite;
-            const replaced =
-              invite &&
-              (member.inviteVersion && invite.inviteVersion
-                ? member.inviteVersion !== invite.inviteVersion
-                : member.inviteExpiresAt !== invite.expiresAt);
-            const unclaimed = member.hasJoined === false && member.arrivedAt === null;
-            const expired =
-              serverTime !== null && member.inviteExpiresAt !== null && member.inviteExpiresAt <= serverTime;
-            return (
-              <li key={member.id} data-member-id={member.id}>
-                <div className="member-heading">
-                  <strong>{member.name || '待加入人员'}</strong>
-                  <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
-                    {attendanceLabel(member)}
-                  </span>
-                </div>
-                {member.arrivedAt !== null && <small>到岗时间 {dateTime(member.arrivedAt)}</small>}
-                {expired && (
-                  <small className="invitation-expired">邀请已过期，请补发</small>
+        <>
+          <div className="invitation-summary-bar">
+            <div className="invitation-summary-text">
+              <span>
+                {isListExpanded
+                  ? '已展开全部 ' + members.length + ' 人'
+                  : previewMember
+                    ? '仅展开当前 1 条，其余 ' + hiddenCount + ' 人已折叠'
+                    : '已折叠 ' + members.length + ' 人'}
+              </span>
+              <small>
+                已到岗 {arrivedCount} · 未到岗 {waitingCount}
+                {expiredCount > 0 && (
+                  <span className="invitation-expired"> · {expiredCount} 份已过期</span>
                 )}
-                <div className="button-row">
-                  {invite && (
-                    <button
-                      className="text-button"
-                      aria-expanded={expanded === member.id}
-                      onClick={() => setExpanded(expanded === member.id ? null : member.id)}
-                    >
-                      {expanded === member.id ? '收起加入链接' : '查看加入链接'}
+              </small>
+            </div>
+            <div className="invitation-summary-actions">
+              {isListExpanded ? (
+                <button
+                  type="button"
+                  className="text-button invitation-toggle"
+                  aria-expanded={true}
+                  aria-controls={listId}
+                  onClick={collapseAll}
+                >
+                  收起名单
+                </button>
+              ) : (
+                <>
+                  {previewMember && (
+                    <button type="button" className="text-button" onClick={collapseAll}>
+                      全部收起
                     </button>
                   )}
                   <button
-                    className="secondary"
-                    disabled={blocked || pending !== null}
-                    onClick={() => renew(member.id)}
+                    type="button"
+                    className="secondary invitation-toggle"
+                    aria-expanded={false}
+                    aria-controls={listId}
+                    onClick={() => setListMode('open')}
                   >
-                    {pending === member.id ? '正在补发…' : '补发加入链接'}
+                    展开全部 {members.length} 人
                   </button>
-                  {unclaimed && confirmWithdrawal !== member.id && (
-                    <button
-                      className="text-button"
-                      disabled={blocked || pending !== null}
-                      onClick={() => setConfirmWithdrawal(member.id)}
-                    >
-                      撤回名额
-                    </button>
+                </>
+              )}
+            </div>
+          </div>
+          <ul id={listId} className="member-invitations" hidden={visibleMembers.length === 0}>
+            {visibleMembers.map((member) => {
+              const invite = invitations[member.id];
+              const showLink = expanded === member.id && invite;
+              const replaced =
+                invite &&
+                (member.inviteVersion && invite.inviteVersion
+                  ? member.inviteVersion !== invite.inviteVersion
+                  : member.inviteExpiresAt !== invite.expiresAt);
+              const unclaimed = member.hasJoined === false && member.arrivedAt === null;
+              const expired = isExpired(member);
+              return (
+                <li key={member.id} data-member-id={member.id}>
+                  <div className="member-heading">
+                    <strong>{member.name || '待加入人员'}</strong>
+                    <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+                      {attendanceLabel(member)}
+                    </span>
+                  </div>
+                  {member.arrivedAt !== null && <small>到岗时间 {dateTime(member.arrivedAt)}</small>}
+                  {expired && (
+                    <small className="invitation-expired">邀请已过期，请补发</small>
                   )}
-                </div>
-                {unclaimed && confirmWithdrawal === member.id && (
-                  <div>
-                    <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
-                    <div className="button-row">
-                      <button
-                        className="secondary"
-                        disabled={blocked || pending !== null}
-                        onClick={() => withdraw(member)}
-                      >
-                        {pending === 'withdraw' ? '正在撤回…' : '确认撤回'}
-                      </button>
+                  <div className="button-row">
+                    {invite && (
                       <button
                         className="text-button"
-                        disabled={pending !== null}
-                        onClick={() => setConfirmWithdrawal(null)}
+                        aria-expanded={expanded === member.id}
+                        onClick={() => setExpanded(expanded === member.id ? null : member.id)}
                       >
-                        保留名额
+                        {expanded === member.id ? '收起加入链接' : '查看加入链接'}
                       </button>
-                    </div>
+                    )}
+                    <button
+                      className="secondary"
+                      disabled={blocked || pending !== null}
+                      onClick={() => renew(member.id)}
+                    >
+                      {pending === member.id ? '正在补发…' : '补发加入链接'}
+                    </button>
+                    {unclaimed && confirmWithdrawal !== member.id && (
+                      <button
+                        className="text-button"
+                        disabled={blocked || pending !== null}
+                        onClick={() => setConfirmWithdrawal(member.id)}
+                      >
+                        撤回名额
+                      </button>
+                    )}
                   </div>
-                )}
-                {showLink &&
-                  (member.inviteExpiresAt === null ? (
-                    <p className="muted">此邀请已使用。如需更换设备，请补发此人的邀请。</p>
-                  ) : replaced ? (
-                    <p className="muted">这份邀请已被替换，请使用最新补发的链接。</p>
-                  ) : (
-                    <InvitationLink key={invite.url} invite={invite} expired={expired} />
-                  ))}
-              </li>
-            );
-          })}
-        </ul>
+                  {unclaimed && confirmWithdrawal === member.id && (
+                    <div>
+                      <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
+                      <div className="button-row">
+                        <button
+                          className="secondary"
+                          disabled={blocked || pending !== null}
+                          onClick={() => withdraw(member)}
+                        >
+                          {pending === 'withdraw' ? '正在撤回…' : '确认撤回'}
+                        </button>
+                        <button
+                          className="text-button"
+                          disabled={pending !== null}
+                          onClick={() => setConfirmWithdrawal(null)}
+                        >
+                          保留名额
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {showLink &&
+                    (member.inviteExpiresAt === null ? (
+                      <p className="muted">此邀请已使用。如需更换设备，请补发此人的邀请。</p>
+                    ) : replaced ? (
+                      <p className="muted">这份邀请已被替换，请使用最新补发的链接。</p>
+                    ) : (
+                      <InvitationLink key={invite.url} invite={invite} expired={expired} />
+                    ))}
+                </li>
+              );
+            })}
+          </ul>
+          {isListExpanded && members.length > INVITATION_COLLAPSE_THRESHOLD && (
+            <div className="invitation-collapse-footer">
+              <button type="button" className="text-button" onClick={collapseAll}>
+                收起名单（共 {members.length} 人）
+              </button>
+            </div>
+          )}
+        </>
       )}
       <FormFeedback error message={error} />
       <FormFeedback message={notice} />
