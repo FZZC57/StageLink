@@ -732,6 +732,9 @@ a {
   max-width: 100%;
   height: auto;
 }
+.invite-result.local-invite {
+  grid-template-columns: minmax(0, 1fr);
+}
 .invite-result label,
 .invite-result button {
   margin-top: 8px;

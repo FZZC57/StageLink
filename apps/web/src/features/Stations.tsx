@@ -8,6 +8,19 @@ import { dateTime } from '../components/format';
 
 type Invite = { url: string; expiresAt: number };
 
+function isLoopbackInvite(url: string) {
+  const hostname = new URL(url).hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  return (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === '::1' ||
+    /^127(?:\.\d{1,3}){3}$/.test(hostname)
+  );
+}
+
 function Invitation({
   activityId,
   station,
@@ -23,10 +36,11 @@ function Invitation({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const link = useRef<HTMLInputElement>(null);
+  const localOnly = invite !== null && isLoopbackInvite(invite.url);
   useEffect(() => {
     let active = true;
     setQr('');
-    if (invite)
+    if (invite && !localOnly)
       void QRCode.toDataURL(invite.url, { width: 224, margin: 4, errorCorrectionLevel: 'M' })
         .then((value) => {
           if (active) setQr(value);
@@ -37,7 +51,7 @@ function Invitation({
     return () => {
       active = false;
     };
-  }, [invite]);
+  }, [invite, localOnly]);
   async function generate() {
     setPending(true);
     setError('');
@@ -60,7 +74,7 @@ function Invitation({
         link.current?.select();
         if (!document.execCommand('copy')) throw new Error();
       }
-      setNotice('已复制岗位链接');
+      setNotice(localOnly ? '已复制本机链接，仅供这台电脑使用' : '已复制岗位链接');
     } catch {
       link.current?.select();
       setNotice('请长按或按 Ctrl+C 复制选中的链接。');
@@ -78,17 +92,29 @@ function Invitation({
         </button>
       </div>
       {invite && (
-        <div className="invite-result">
-          {qr && <img alt={station.name + '加入二维码'} width={144} height={144} src={qr} />}
+        <div className={'invite-result' + (localOnly ? ' local-invite' : '')}>
+          {!localOnly && qr && (
+            <img alt={station.name + '加入二维码'} width={144} height={144} src={qr} />
+          )}
           <div>
-            <p>扫码加入「{station.name}」</p>
+            {localOnly ? (
+              <div className="feedback error" role="alert">
+                <p>当前邀请仅本机可用，手机无法通过此链接访问。</p>
+                <p>
+                  请先在电脑终端运行 <code>npm run start:lan</code>
+                  ，再从终端显示的手机访问地址登录，重新生成邀请。 手机与电脑需连接同一网络。
+                </p>
+              </div>
+            ) : (
+              <p>扫码加入「{station.name}」</p>
+            )}
             <small>一次有效 · {dateTime(invite.expiresAt)} 前使用</small>
             <label>
-              加入链接
+              {localOnly ? '本机加入链接' : '加入链接'}
               <input readOnly ref={link} value={invite.url} onFocus={(event) => event.target.select()} />
             </label>
             <button className="secondary" onClick={copy}>
-              复制链接
+              {localOnly ? '复制本机链接' : '复制链接'}
             </button>
           </div>
         </div>

@@ -27,8 +27,10 @@ test('负责人创建活动和岗位，手机端准备、确认、刷新后报�
     await manager.getByLabel('岗位名称').fill('签到');
     await manager.getByRole('button', { name: '添加岗位' }).click();
     await manager.getByRole('button', { name: '生成加入链接' }).click();
-    await expect(manager.getByAltText('签到加入二维码')).toBeVisible();
-    const invite = await manager.getByLabel('加入链接', { exact: true }).inputValue();
+    await expect(manager.getByRole('alert')).toContainText('当前邀请仅本机可用');
+    await expect(manager.getByRole('alert')).toContainText('npm run start:lan');
+    await expect(manager.getByAltText('签到加入二维码')).toHaveCount(0);
+    const invite = await manager.getByLabel('本机加入链接', { exact: true }).inputValue();
     expect(new URL(invite).origin).toBe(service.origin);
     await worker.goto(invite);
     await worker.getByRole('button', { name: '加入岗位' }).click();
@@ -62,6 +64,61 @@ test('负责人创建活动和岗位，手机端准备、确认、刷新后报�
     expect(pageErrors).toEqual([]);
   } finally {
     await Promise.all([desktop.close(), phone.close()]);
+    await service.close();
+  }
+});
+
+test('邀请二维码区分本机回环地址与可分享地址', async ({ page }) => {
+  const service = await startService();
+  // 地址均为虚构显示测试数据；只验证二维码和提示，不声称设备间网络连通。
+  const cases = [
+    { origin: 'http://192.168.50.24:3000', localOnly: false },
+    { origin: 'http://localhost:3000', localOnly: true },
+    { origin: 'http://127.0.0.1:3000', localOnly: true },
+    { origin: 'http://127.42.8.9:3000', localOnly: true },
+    { origin: 'http://[::1]:3000', localOnly: true },
+    { origin: 'https://stagelink.example', localOnly: false },
+  ];
+  let inviteOrigin = cases[0].origin;
+  try {
+    const activity = await service.activity('虚构邀请地址演练', '课程测试');
+    await service.station(activity.id, '虚构入口岗');
+    await page.route('**/api/activities/*/stations/*/invite', (route) =>
+      route.fulfill({
+        json: {
+          url: inviteOrigin + '/join#token=fictional-display-only',
+          expiresAt: Date.now() + 30 * 60 * 1000,
+        },
+      }),
+    );
+    await page.goto(service.origin);
+    await page.getByLabel('用户名').fill(service.username);
+    await page.getByLabel('密码').fill(service.password);
+    await page.getByRole('button', { name: '登录工作台' }).click();
+    await page.getByRole('button', { name: '虚构邀请地址演练' }).click();
+    await page.getByRole('button', { name: '岗位与邀请' }).click();
+    for (const [index, item] of cases.entries()) {
+      inviteOrigin = item.origin;
+      await page.getByRole('button', { name: index === 0 ? '生成加入链接' : '重新生成' }).click();
+      const linkLabel = item.localOnly ? '本机加入链接' : '加入链接';
+      await expect(page.getByLabel(linkLabel, { exact: true })).toHaveValue(
+        item.origin + '/join#token=fictional-display-only',
+      );
+      const qr = page.getByAltText('虚构入口岗加入二维码');
+      if (item.localOnly) {
+        await expect(qr).toHaveCount(0);
+        await expect(page.getByRole('alert')).toContainText('当前邀请仅本机可用');
+        await expect(page.getByRole('alert')).toContainText('npm run start:lan');
+        await expect(page.getByRole('alert')).toContainText('手机访问地址登录，重新生成邀请');
+        await expect(page.getByRole('button', { name: '复制本机链接', exact: true })).toBeVisible();
+      } else {
+        await expect(qr).toBeVisible();
+        await expect(qr).toHaveAttribute('src', /^data:image\/png;base64,/);
+        await expect(page.getByRole('alert')).toHaveCount(0);
+        await expect(page.getByRole('button', { name: '复制链接', exact: true })).toBeVisible();
+      }
+    }
+  } finally {
     await service.close();
   }
 });
