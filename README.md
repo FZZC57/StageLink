@@ -54,3 +54,5 @@ macOS/Linux 同样在根目录运行 npm 命令。首次配置时用 `cp -n .env
 | C 实时通信与交付 | [服务端连接](apps/server/src/realtime/hub.ts)、[浏览器连接](apps/web/src/realtime/connection.ts) | [协议与课程知识](docs/protocol.md)、[部署与恢复](docs/deployment.md) |
 
 [测试实录](docs/test-report.md)记录已实测的环境和范围。[交接手册](docs/handoff.md)列出三位组员各自可演示的代码路径和后续验收条件，[路线图](docs/roadmap.md)区分基础版本和现场试用阶段。
+
+2026 年 12 月 2 日的英文需求规格保留了 v0.1 的初始范围，可[阅读 PDF](output/pdf/StageLink-Requirements.pdf) 或将 [Overleaf 源码包](output/StageLink-Overleaf.zip)导入 Overleaf 并用 XeLaTeX 编译。[可编辑源码](docs/specification/main.tex)随仓库维护。当前版本的注册、多岗位发令和困难回报以[功能验收范围](docs/requirements.md)为准。

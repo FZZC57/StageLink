@@ -1,0 +1,208 @@
+% !TeX program = xelatex
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=25mm,top=27mm,bottom=25mm,headheight=16pt]{geometry}
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\usepackage{array,booktabs,tabularx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={StageLink: Requirements and Functional Specification},
+  pdfsubject={Campus event coordination, version 0.1},pdflang={en}}
+
+\definecolor{accent}{HTML}{254943}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\parindent}{0pt}
+\linespread{1.10}
+\setlength{\parskip}{7pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\arraystretch}{1.16}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small StageLink}
+\fancyhead[R]{\small Network Programming Course Project}
+\fancyfoot[L]{\small Requirements and Functional Specification \enspace/\enspace v0.1}
+\fancyfoot[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\newcommand{\req}[2]{\par\addvspace{6pt}\noindent\hypertarget{#1}{}%
+    \textbf{\textcolor{accent}{#1}\enspace #2.}\enspace\ignorespaces}
+\newcommand{\rid}[1]{\hyperlink{#1}{#1}}
+\newcommand{\topic}[1]{\par\addvspace{7pt}{\large\bfseries\color{accent}#1\par}\nobreak}
+
+\begin{document}
+
+{\small\bfseries\color{accent} Version 0.1 \enspace/\enspace 2 December 2026\par}
+{\fontsize{29}{32}\selectfont\bfseries StageLink\par}
+{\fontsize{19}{23}\selectfont Requirements and Functional Specification\par}
+
+\section{Purpose and users}
+During a campus event, an organizer may need to know whether a station is
+ready, whether someone has accepted a particular instruction, and whether the
+work is finished. StageLink lets the people responsible answer each question
+explicitly and gives the organizer a time-ordered record of their reports.
+
+An \emph{activity} is one event. A \emph{station} is a duty within that event,
+such as registration at a lecture or equipment collection at a competition.
+The organizer chooses the names and duties. Macau University of Science and
+Technology (MUST) is the intended setting for an initial field trial.
+
+\topic{Access and setup}
+\req{R1}{Session and role}
+An activity manager shall sign in with a provisioned account and see the
+activities they own. A station operator shall join through an invitation and
+see only their station's assignments and records within its activity. Either
+role may use a desktop, tablet or phone browser. A request for activity data
+without a valid session shall return HTTP 401.
+
+\req{R2}{Activity and station configuration}
+The manager shall be able to create an activity with a name and optional
+type, location, start time and description. Within it, the manager shall be
+able to create a station with a name and optional description. Each station
+name must be unique within its activity. Two activities may use the same
+station name and shall keep independent records.
+
+\req{R3}{Station invitation and handover}
+The manager shall be able to issue an expiring, single-use link and display
+it as a QR code. Issuing a replacement invalidates the previous unused link.
+Redeeming a valid replacement signs the new operator into that station and
+revokes its previous session. Past instructions and receipts stay with the
+station through the handover.
+
+\newpage
+\section{Live coordination}
+\req{R4}{Readiness and presence}
+A new station shall start as \emph{Not ready}. Its operator may report
+\emph{Ready}, \emph{Not ready} or \emph{Issue}. An issue may include a note
+of up to 300 characters. Changing away from \emph{Issue} clears the current
+note. The manager shall see each station's latest readiness alongside its
+connection status. A connected station may still be unprepared.
+
+\req{R5}{Dispatch and human receipts}
+The manager shall be able to send one text instruction of up to 1,000
+characters to one station in the selected activity. An optional deadline
+must be in the future at publication. The manager can follow progress, and
+only the target station may acknowledge the instruction or report completion.
+
+\begin{tabularx}{\linewidth}{@{}L{29mm}L{30mm}Y@{}}
+\toprule
+\textbf{From} & \textbf{To} & \textbf{What authorizes the transition} \\
+\midrule
+New instruction & Pending & The server commits the manager's instruction and its target. \\
+\addlinespace
+Pending & Acknowledged & The operator explicitly acknowledges receipt. If a deadline is set, the server must process the action before it. \\
+\addlinespace
+Pending & Expired & The deadline is reached while the instruction is still pending. A first acknowledgment at or after that time is rejected. \\
+\addlinespace
+Acknowledged & Completed & The operator explicitly reports finishing the work. The original acknowledgment deadline may have passed. \\
+\bottomrule
+\end{tabularx}
+
+For example, suppose Registration must acknowledge by 14:00. If the server
+accepts the acknowledgment at 13:59, the operator may report completion at
+14:05. If the first acknowledgment reaches the server at 14:00, the
+instruction expires. Opening the page leaves a pending instruction pending.
+
+\req{R7}{Execution history}
+The manager shall be able to review the activity's execution records. Station
+operators shall see only their own station's records. Entries carry server
+times and appear newest first by activity sequence. Users may page through
+older records in batches of up to 100 and filter the displayed page by
+station or keyword. A repeated receipt shall not create a second transition
+or a second log entry.
+
+\newpage
+\section{Network behavior and reliability}
+\req{R6}{Uncertain results and safe retries}
+Each publish, readiness report, acknowledgment and completion shall carry
+a request ID. If the reply is lost, the client shall mark the outcome as
+unknown and let the user check it or retry with the original ID. Within the
+same activity and identity, the server shall return the stored result for the
+same ID and content. It shall reject changed content under that ID. A new
+publication with a fresh ID shall create a separate instruction even when the
+wording is identical.
+
+\req{R8}{Reconnection and mobile use}
+On joining or reconnecting, the client shall wait for a full snapshot of its
+authorized activity view before enabling live actions. Returning to the
+foreground or regaining network access shall trigger a connection check and
+resynchronization. Offline clicks shall not queue new work. A station shall
+remain online while it has at least one active connection, including when an
+operator closes one of two open tabs.
+
+\topic{Quality requirements}
+\req{Q1}{Access control}
+The server shall check the session, activity and permitted role or station
+on protected HTTP and WebSocket operations. It shall reject writes and
+WebSocket connections from an unapproved browser origin. The station
+identity shall come from the server session.
+
+\req{Q2}{Durability}
+The server shall commit a live state change, its execution record and its
+request result in one SQLite transaction before notifying clients. If the
+event write fails, the entire change shall roll back. After a restart with
+the same database, the user shall be able to retrieve a committed result.
+
+\req{Q3}{Usability on small screens}
+In a portrait browser, a station operator shall be able to report readiness,
+read an instruction, acknowledge it and later report completion. The
+interface shall display connection and synchronization status. Its working
+language in v0.1 is Chinese.
+
+\topic{Protocol and operating assumptions}
+HTTP handles sign-in, setup and history. WebSocket carries live JSON
+requests, results, events and snapshots. The runtime handles TCP transport
+and WebSocket framing. StageLink defines who receives each message, when
+a receipt counts, and how clients recover. Periodic full snapshots repair
+missed updates. One server process serves activities small enough for that
+snapshot strategy. A phone joining over a LAN needs a server address it can
+reach.
+
+\newpage
+\section{Acceptance and release boundaries}
+Use separate browser sessions for the manager and two stations. The checks
+below identify what a reviewer should observe. Requirement IDs link back to
+the relevant rules.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}L{28mm}Y@{}}
+\toprule
+\textbf{Coverage} & \textbf{Scenario and pass condition} \\
+\midrule
+\rid{R1}, \rid{R2}, \rid{Q1} &
+Create two activities, each with a Registration station. A duplicate station name in one activity is rejected. A station in the first activity cannot read or act in the second. A signed-out visitor receives HTTP 401 for activity data. \\
+\addlinespace
+\rid{R3}, \rid{Q1} &
+Replace an unused invitation and try both links. Only the new link works, and it works once. Redeem a later invitation in a second browser and confirm the first station session loses access. \\
+\addlinespace
+\rid{R4}, \rid{R5}, \rid{Q3} &
+On a phone-sized viewport, report an issue with a note, mark the station ready, acknowledge an instruction, refresh and report completion. The manager sees the updated readiness and both receipt times. \\
+\addlinespace
+\rid{R5}, \rid{R7} &
+Test first acknowledgment just before, exactly at and after the deadline. Only the first succeeds. Complete it after the deadline and repeat completion. One completion appears in the log. \\
+\addlinespace
+\rid{R6}, \rid{Q2} &
+Drop a publish reply after commit, restart on the same database and retry the original request. The result contains the original instruction ID. A fresh publish with identical text creates a second ID. \\
+\addlinespace
+\rid{Q2}, \rid{R7} &
+Force the execution record write to fail during a test publication. After rollback, the list of instructions, the activity sequence and the stored request results are all unchanged. \\
+\addlinespace
+\rid{R8}, \rid{Q3} &
+Open two tabs for one station and close one. The manager still sees it online. Interrupt updates to the other tab and restore them. Its next full snapshot includes the missed instruction. \\
+\bottomrule
+\end{tabularx}}
+
+\topic{Recorded evidence}
+On 2 December 2026, 12 domain, HTTP and integration tests and three browser
+tests passed. Desktop Chrome simulated a 390 by 844 phone screen. The layout
+was also checked at 320 pixels wide. See \emph{docs/test-report.md} for results
+and \emph{docs/test-plan.md} for procedures.
+
+\topic{Field validation and future scope}
+Real devices, lock-screen recovery, campus networking, public HTTPS/WSS and
+sustained load await field tests. Latency and capacity targets depend on
+those measurements. Later releases may add multi-station dispatch,
+cancellation and incremental synchronization. Voice, video, ticketing and
+hardware control are outside the prototype's scope.
+
+\end{document}
