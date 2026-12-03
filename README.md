@@ -48,7 +48,7 @@ macOS/Linux 同样在根目录运行 npm 命令。首次配置时用 `cp -n .env
 | `npm run lint` / `npm run typecheck` | ESLint 与严格 TypeScript 检查 |
 | `npm test` | 状态规则、真实 SQLite、人员邀请与到岗、HTTP 与 WebSocket 会话测试 |
 | `npm run build` | 检查类型，编译后端和浏览器静态文件 |
-| `npm run test:e2e` | 构建后以独立浏览器上下文验证人员加入到岗、岗位共享任务、多岗位独立回执及双角色会话、困难恢复及丢回复重试 |
+| `npm run test:e2e` | 用浏览器验证双角色会话、到岗与准备统计、多岗回执、困难恢复、丢回复重试、离线补收和服务重启 |
 | `npm run test:smoke` | 构建后在临时目录验证迁移、初始化、登录、备份及恢复 |
 | `npm run db:backup -- ./activity-backup.sqlite` | 创建并检查 SQLite 一致备份，目标文件需为新文件 |
 | `npm run start:lan` | 识别电脑私有 IPv4，提供手机访问地址并用于岗位邀请；先运行 build |

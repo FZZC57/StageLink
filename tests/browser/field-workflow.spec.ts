@@ -334,7 +334,9 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
     await replacement.getByLabel('姓名或称呼').fill('虚构小林');
     await replacement.getByRole('button', { name: '加入岗位' }).click();
     await expect(replacement.locator('.personal-attendance')).toContainText('已到岗');
-    await expect(workerA.locator('.connection')).toContainText('会话已失效');
+    await expect(workerA.getByRole('alert')).toContainText('会话已失效');
+    await expect(workerA.getByRole('heading', { name: '加入执行岗位' })).toBeVisible();
+    await expect(workerA.getByRole('button', { name: '提交准备状态' })).toHaveCount(0);
     await workerB.reload();
     await expect(workerB.locator('.personal-attendance')).toContainText('虚构小周');
     await expect(workerB.locator('.connection')).toContainText('已连接');
@@ -545,6 +547,21 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
     await expect(checkInTask).toContainText('已完成');
     await expect(guideTask).toContainText('待确认');
     await expect(pendingCount).toHaveText('1');
+    // 总控和两个岗位都保留原页面，等待服务重启后的新订阅快照。
+    const resynced = [manager, checkInWorker, guideWorker].map((page) =>
+      page.waitForEvent('websocket').then((socket) =>
+        socket.waitForEvent('framereceived', {
+          predicate: ({ payload }) => JSON.parse(String(payload)).type === 'snapshot',
+        }),
+      ),
+    );
+    await Promise.all([Promise.all(resynced), service.restart()]);
+    await expect(checkInTask).toContainText('已完成');
+    await expect(guideTask).toContainText('待确认');
+    await expect(checkInWorker.locator('.task')).toHaveCount(1);
+    await expect(checkInWorker.locator('.task')).toContainText('已完成');
+    await expect(guideWorker.locator('.task')).toHaveCount(1);
+    await expect(guideWorker.getByRole('button', { name: '确认收到' })).toBeEnabled();
     await manager.reload();
     await expect(receipts).toHaveCount(2);
     await expect(checkInTask).toContainText('已完成');

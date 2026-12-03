@@ -19,7 +19,10 @@ function managerActivitySearch(path: URL) {
 }
 
 export function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [{ session, endedRole }, setAuth] = useState<{
+    session: Session | null;
+    endedRole: Session['role'] | null;
+  }>({ session: null, endedRole: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [path, setPath] = useState(() => new URL(location.href));
@@ -45,20 +48,24 @@ export function App() {
       try {
         const next = await api<Session>('/session', undefined, role);
         if (version !== sessionVersion.current) return;
-        setSession((current) =>
-          current?.role === next.role &&
-          current.actorId === next.actorId &&
-          current.username === next.username &&
-          current.activityId === next.activityId &&
-          current.stationId === next.stationId
+        setAuth((current) =>
+          current.session?.role === next.role &&
+          current.session.actorId === next.actorId &&
+          current.session.username === next.username &&
+          current.session.activityId === next.activityId &&
+          current.session.stationId === next.stationId
             ? current
-            : next,
+            : { session: next, endedRole: null },
         );
         setError('');
       } catch (cause) {
         if (version !== sessionVersion.current) return;
         if (cause instanceof ApiError && cause.status === 401) {
-          setSession(null);
+          setAuth((current) =>
+            current.session
+              ? { session: null, endedRole: current.session.role === role ? role : null }
+              : current,
+          );
           setError('');
         } else if (showProgress) setError(errorMessage(cause));
       } finally {
@@ -99,7 +106,7 @@ export function App() {
   function sessionChanged(value: Session | null) {
     const changedRole = value?.role ?? role;
     sessionVersion.current++;
-    setSession(value);
+    setAuth({ session: value, endedRole: null });
     setLoading(false);
     setError('');
     const managerDestination = value && !registering ? '/' + managerActivitySearch(path) : '/';
@@ -181,6 +188,7 @@ export function App() {
           mode={role === 'station' ? 'station' : registering ? 'register' : 'login'}
           token={null}
           managerSearch={managerActivitySearch(path)}
+          sessionEnded={endedRole === role}
           onSession={sessionChanged}
         />
       ) : activityId ? (

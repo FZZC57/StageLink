@@ -8,11 +8,13 @@ export function Access({
   mode,
   token,
   managerSearch = '',
+  sessionEnded = false,
   onSession,
 }: {
   mode: 'station' | 'login' | 'register';
   token: string | null;
   managerSearch?: string;
+  sessionEnded?: boolean;
   onSession: (session: Session) => void;
 }) {
   const [pending, setPending] = useState(false);
@@ -80,8 +82,18 @@ export function Access({
               ? '注册后即可创建活动、设置岗位并邀请组员。'
               : '使用负责人账号进入自己的活动工作台。'}
         </p>
+        {sessionEnded && (
+          <FormFeedback
+            error
+            message={
+              joining
+                ? '当前岗位会话已失效，请向负责人索取本人的新邀请链接。'
+                : '当前负责人会话已失效，请重新登录。'
+            }
+          />
+        )}
         {joining && token === null ? (
-          <p>请打开负责人发给本人的邀请链接，或扫描本人二维码。</p>
+          !sessionEnded && <p>请打开负责人发给本人的邀请链接，或扫描本人二维码。</p>
         ) : (
           <form onSubmit={submit} method="post">
             {!joining && (
