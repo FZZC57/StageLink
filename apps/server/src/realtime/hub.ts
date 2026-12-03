@@ -73,7 +73,7 @@ export class Hub {
     if (!this.active(peer)) return;
     try {
       const state = snapshot(this.db, peer.activityId, peer.session, this.online(peer.activityId));
-      this.send(peer, { type: 'snapshot', snapshot: state });
+      this.send(peer, { type: 'snapshot', snapshot: state, serverTime: this.now() });
     } catch {
       peer.socket.close(1011, 'sync required');
     }

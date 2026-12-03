@@ -3,44 +3,99 @@ import type { FormEvent } from 'react';
 import type { Snapshot, StaffMember, Station, Task } from '@stagelink/contracts';
 import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
-import { dateTime, readinessLabel, taskLabel } from '../components/format';
+import { attendanceLabel, dateTime, readinessLabel, taskLabel } from '../components/format';
+import { DateTimeFields, type DateTimeValue } from '../components/DateTimeFields';
+import { FormFeedback } from '../components/FormFeedback';
 
 type SendAction = RoomConnection['send'];
+const deadlineFormat = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'long',
+  timeStyle: 'medium',
+  hourCycle: 'h23',
+});
+
+function localFields(timestamp: number): DateTimeValue {
+  const d = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+}
 
 export function Publish({
   stations,
   publishedId,
+  getServerTime,
+  deadlineFeedback,
+  clearDeadlineFeedback,
   blocked,
   send,
   onAddStation,
 }: {
   stations: Station[];
   publishedId: string | null;
+  getServerTime: RoomConnection['getServerTime'];
+  deadlineFeedback: string;
+  clearDeadlineFeedback: () => void;
   blocked: boolean;
   send: SendAction;
   onAddStation: () => void;
 }) {
   const submittedId = useRef<string | undefined>(undefined);
   const [text, setText] = useState('');
-  const [deadline, setDeadline] = useState('');
+  const [deadline, setDeadline] = useState<DateTimeValue>({ date: '', time: '' });
+  const [deadlineError, setDeadlineError] = useState('');
   const [multi, setMulti] = useState(false);
   const [stationIds, setStationIds] = useState<string[]>([]);
   useEffect(() => {
     if (publishedId && publishedId === submittedId.current) {
       setText('');
-      setDeadline('');
+      setDeadline({ date: '', time: '' });
+      setDeadlineError('');
       submittedId.current = undefined;
     }
   }, [publishedId]);
+  function changeDeadline(next: DateTimeValue) {
+    setDeadline(next);
+    setDeadlineError('');
+    clearDeadlineFeedback();
+  }
+  function fiveMinutesLater() {
+    return localFields((getServerTime() ?? Date.now()) + 5 * 60_000);
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const { date, time } = deadline;
+    const ackDeadline = date && time ? new Date(date + 'T' + time).getTime() : null;
+    let issue = '';
+    let correction = date ? 'deadlineTime' : 'deadlineDate';
+    if (Boolean(date) !== Boolean(time)) {
+      issue = date ? '请选择接单截止时刻。' : '请选择接单截止日期。';
+    } else if (ackDeadline !== null) {
+      const now = getServerTime();
+      const local = localFields(ackDeadline);
+      if (local.date !== date || local.time !== time) {
+        issue = '该时刻在当前时区不存在，请重新选择接单截止时间。';
+      } else if (now !== null && ackDeadline <= now) {
+        issue = `所选截止时间为 ${deadlineFormat.format(ackDeadline)}，当前服务器时间约为 ${deadlineFormat.format(now)}。请选择更晚的时刻。`;
+        if (date < localFields(now).date) correction = 'deadlineDate';
+      }
+    }
+    if (issue) {
+      setDeadlineError(issue);
+      const field = event.currentTarget.elements.namedItem(correction);
+      if (field instanceof HTMLButtonElement) field.focus();
+      return;
+    }
+    setDeadlineError('');
     submittedId.current = send({
       type: 'publish',
       payload: {
         ...(multi ? { stationIds } : { stationId: String(data.get('stationId')) }),
         text,
-        ackDeadline: deadline ? new Date(deadline).getTime() : null,
+        ackDeadline,
       },
     });
   }
@@ -147,16 +202,29 @@ export function Publish({
               placeholder="写明需要所选岗位完成的现场任务"
             />
           </label>
-          <label>
-            接单截止时间 <small>可选</small>
-            <input
-              type="datetime-local"
-              name="deadline"
+          <div className="publish-deadline">
+            <DateTimeFields
+              legend="接单截止时间"
+              labelPrefix="截止"
+              fieldPrefix="deadline"
               value={deadline}
               disabled={blocked}
-              onChange={(event) => setDeadline(event.target.value)}
+              suggestedTime={fiveMinutesLater().time}
+              onChange={changeDeadline}
             />
-          </label>
+            <div className="deadline-hint">
+              <small>在所选分钟的 00 秒截止。</small>
+              <button
+                type="button"
+                className="text-button"
+                disabled={blocked}
+                onClick={() => changeDeadline(fiveMinutesLater())}
+              >
+                5 分钟后
+              </button>
+            </div>
+            <FormFeedback error message={deadlineError || deadlineFeedback} />
+          </div>
           <button className="primary wide" disabled={blocked || (multi && !stationIds.length)}>
             发布指令
           </button>
@@ -245,7 +313,7 @@ export function AttendanceForm({
       </div>
       <div className="attendance-action">
         <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
-          {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+          {attendanceLabel(member)}
         </span>
         {member.arrivedAt === null && (
           <button
@@ -369,6 +437,13 @@ export function TaskList({
           ))}
         </select>
       </div>
+      {snapshot.attendance.some((station) => station.invitedCount > 1) && (
+        <p className="muted">
+          {stationMode
+            ? '同岗成员共用一份回执。任何一人确认或报告完成，都会更新全岗进度。'
+            : '每个目标岗位各有一份回执。同岗多人确认或完成，只计一次。'}
+        </p>
+      )}
       {visible.length === 0 ? (
         <p className="empty">暂无{filter === 'all' ? '' : taskLabel[filter as Task['state']]}指令</p>
       ) : (
@@ -463,7 +538,7 @@ export function StationsStatus({
                     <li key={member.id} data-member-id={member.id}>
                       <span>{member.name || '待加入人员'}</span>
                       <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
-                        {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+                        {attendanceLabel(member)}
                       </span>
                     </li>
                   ))}

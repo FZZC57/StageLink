@@ -1,6 +1,7 @@
 import { clientMessageSchema, resultSchema, serverMessageSchema } from '@stagelink/contracts';
 import type { Operation, OperationResult, Session, Snapshot } from '@stagelink/contracts';
 import { api, ApiError } from '../api';
+import { dateTime } from '../components/format';
 
 type Phase = 'connecting' | 'syncing' | 'live' | 'offline' | 'unauthorized' | 'forbidden';
 type ActionInput = Operation extends infer O
@@ -14,6 +15,7 @@ export type RoomState = {
   snapshot: Snapshot | null;
   action: 'idle' | 'sending' | 'unknown';
   feedback: string;
+  feedbackTarget?: 'deadline';
   failed: boolean;
   publishedId: string | null;
 };
@@ -65,6 +67,7 @@ export class RoomConnection {
   private retryTimer?: number;
   private responseTimer?: number;
   private syncTimer?: number;
+  private serverTimeOffset: number | null = null;
   private retries = 0;
   private active = false;
   private checking = false;
@@ -99,8 +102,16 @@ export class RoomConnection {
 
   read = () => this.state;
 
+  clearDeadlineFeedback = () => {
+    if (this.state.feedbackTarget === 'deadline') this.update({ feedback: '', failed: false });
+  };
+
+  getServerTime = () =>
+    this.serverTimeOffset === null ? null : Math.floor(this.serverTimeOffset + performance.now());
+
   private update(change: Partial<RoomState>) {
     this.state = { ...this.state, ...change };
+    if (change.feedback !== undefined) this.state.feedbackTarget = change.feedbackTarget;
     for (const listener of this.listeners) listener();
   }
 
@@ -202,6 +213,8 @@ export class RoomConnection {
             return;
           }
           if (this.state.snapshot && snapshot.throughSeq < this.state.snapshot.throughSeq) return;
+          this.serverTimeOffset =
+            message.serverTime === undefined ? null : message.serverTime - performance.now();
           window.clearTimeout(this.syncTimer);
           this.retries = 0;
           this.update({ phase: 'live', snapshot });
@@ -290,12 +303,22 @@ export class RoomConnection {
   private resolve(result: OperationResult) {
     if (!this.pending || this.pending.requestId !== result.requestId) return;
     const published = this.pending.type === 'publish' && result.ok;
+    const lateDeadline =
+      this.pending.type === 'publish' && !result.ok && result.code === 'DEADLINE_PASSED'
+        ? this.pending.payload.ackDeadline
+        : null;
     window.clearTimeout(this.responseTimer);
     this.pending = null;
     this.persist();
     this.update({
       action: 'idle',
-      feedback: result.ok ? '操作已保存' : result.message || '操作未成功',
+      feedback:
+        lateDeadline != null
+          ? `所选接单截止时间（${dateTime(lateDeadline)}）在服务器收到指令时已到。请选择更晚的时刻。`
+          : result.ok
+            ? '操作已保存'
+            : result.message || '操作未成功',
+      feedbackTarget: lateDeadline != null ? 'deadline' : undefined,
       failed: !result.ok,
       publishedId: published ? result.requestId : this.state.publishedId,
     });

@@ -1,4 +1,9 @@
-import type { Station, Task } from '@stagelink/contracts';
+import type { StaffMember, Station, Task } from '@stagelink/contracts';
+
+export function attendanceLabel(member: StaffMember) {
+  if (member.arrivedAt !== null) return '已到岗';
+  return member.hasJoined === false ? '待加入' : '待到岗';
+}
 
 export const readinessLabel: Record<Station['readiness'], string> = {
   NOT_READY: '未准备',

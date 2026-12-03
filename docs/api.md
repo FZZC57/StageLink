@@ -12,8 +12,9 @@
 | GET /api/activities | 负责人 | 200 自己的活动数组 |
 | POST /api/activities | 负责人，`{name,kind,location,startsAt,description}` | 201 活动，含 id；startsAt 可空，用带时区的 ISO 时间 |
 | POST /api/activities/:id/stations | 活动负责人，`{name,description}` | 201 岗位，保留兼容准备字段，新岗位默认 NOT_READY |
-| POST /api/activities/:id/stations/:sid/invitations | 活动负责人，`{count}`，整数 1–100 | 200 `{invitations:[{memberId,name,url,expiresAt}]}`，每份新增一个人员名额 |
-| POST /api/activities/:id/stations/:sid/invitations/:memberId/renew | 活动负责人，`{}`；成员须属于该活动、岗位 | 200 `{memberId,name,url,expiresAt}`，为同一成员补发邀请，不新增名额 |
+| POST /api/activities/:id/stations/:sid/invitations | 活动负责人，`{count}`，整数 1–100 | 200 `{invitations:[{memberId,name,url,expiresAt,inviteVersion}]}`，每份新增一个人员名额 |
+| POST /api/activities/:id/stations/:sid/invitations/:memberId/renew | 活动负责人，`{}`；成员须属于该活动、岗位 | 200 `{memberId,name,url,expiresAt,inviteVersion}`，为同一成员补发邀请，应到人数保持不变 |
+| POST /api/activities/:id/stations/:sid/invitations/:memberId/withdraw | 活动负责人，`{}`，撤回指定岗位尚未加入的名额 | 204，对应邀请立即失效，应到人数减少。重复撤回返回 204。成员已经加入时返回 409 MEMBER_JOINED |
 | POST /api/activities/:id/stations/:sid/invite | 旧单人入口，活动负责人 | 200 一份人员邀请，含 `{url,expiresAt}`；每次新增一人，不替换同岗其他人 |
 | POST /api/join | `{token,name?}`，token 来自一次性链接 fragment；name 去除首尾空白后为 1–80 字符的姓名或称呼 | 200 绑定具体成员、岗位与活动的会话及 Cookie；省略 name 兼容旧客户端 |
 | GET /api/activities/:id/snapshot | 活动会话 | 200 授权视图与 throughSeq |
@@ -26,8 +27,10 @@
 
 邀请 token 原文只在生成或补发的响应中返回，不包含在快照里，也不能从持久化摘要还原。页面刷新后需要再次分发时，应补发原成员邀请，不应为同一人新增成员。
 
+撤回与兑换各自在 SQLite 写事务里核对成员状态。同一名额同时收到两个请求时，先成功的操作决定结果。撤回成功只记录一次 `staff.invitation_withdrawn` 事件。人员快照的 `hasJoined` 表示成员曾经兑换过邀请，退出、掉线和补发都会保留这个标记。旧服务端省略该字段时，客户端隐藏撤回操作。
+
 快照的 `tasks` 每行表示一个岗位目标，`id` 为指令 ID。同一条多岗位指令在负责人快照里有多行，行标识为 `(id, stationId)`；岗位会话仅能读取自己的行与记录。请求核实接口返回整次发布的原始结果及一个 `commandId`，不会为各目标生成不同指令 ID。发布仍通过 WebSocket 完成，载荷与原请求重试规则见[消息协议](protocol.md)。
 
-快照新增 `attendance:[{stationId,invitedCount,arrivedCount}]` 与 `staff:[{id,stationId,name,invitedAt,arrivedAt,inviteExpiresAt}]`。负责人可查整场活动，岗位成员只可查本站。`arrivedAt` 空表示未确认到岗；当前没有未兑换邀请时 `inviteExpiresAt` 为空。旧库迁移成员用 `invitedAt:0` 表示历史时间未知，到岗不从旧准备状态推断。个人「确认到岗」通过 WebSocket `arrive` 的空载荷提交，服务端身份决定对象；HTTP 加入成功不会自动算到岗。
+快照包含 `attendance:[{stationId,invitedCount,arrivedCount}]` 与 `staff:[{id,stationId,name,invitedAt,arrivedAt,inviteExpiresAt,inviteVersion,hasJoined}]`。负责人可查整场活动，岗位成员只可查本站。`inviteExpiresAt` 为空表示当前没有待兑换邀请。每次生成或补发时，响应和人员快照都带有同一个公开的 `inviteVersion`，用于识别需收起的旧二维码。兑换仍须使用链接中的一次性凭据。连接省略版本号的旧服务时，浏览器按有效期变动收起旧链接。旧库迁移成员用 `invitedAt:0` 表示历史时间未知。工作人员通过 WebSocket `arrive` 确认到岗，此前 `arrivedAt` 为空。
 
 错误响应为 `{"code":"FORBIDDEN","message":"当前身份不能执行此操作"}` 的形式。400 表示输入无效，401 表示未登录、会话到期或登录失败，403 表示来源或权限不符、邀请不可用，409 包含用户名已使用、活动内重名岗位等冲突。注册、登录和加入分别按 IP 限流，每分钟依次为 5、20、20 次，超过限制返回 429。现场指令相关业务错误由 WebSocket result 返回，见[消息协议](protocol.md)。

@@ -40,6 +40,12 @@
 | 旧库升级不丢身份、指令或旧邀请，不伪造到岗。 | [人员领域测试](../tests/domain/staff.test.ts)的 v1 升级用例从旧 schema 建库，逐项检查 Cookie、actorId/旧请求键、业务记录、旧邀请 hash/expiry、未知邀请时间 0 与空到岗时间。 |
 | 成员不能串岗，任务仍为岗位共同回执。 | [人员领域测试](../tests/domain/staff.test.ts)检查成员复合外键、跨岗/跨活动补发；[人员集成测试](../tests/integration/staff.test.ts)检查同 token 并发仅一次成功、Origin/岗位/活动边界及同岗任务 ID 一致；[浏览器流程](../tests/browser/field-workflow.spec.ts)检查同岗多人同时使用，原多岗位用例继续区分不同岗位的回执。 |
 
+### 名额调整与岗位会话
+
+- [人员领域测试](../tests/domain/staff.test.ts)从旧库升级，检查已退出后获补发的人员仍然保留；撤回未用名额时，邀请作废、人数和审计记录一起提交。
+- [并发集成测试](../tests/integration/staff.test.ts)用同岗两个成员的 WebSocket 同时确认和完成同一条指令，核对首次时间和执行记录；另覆盖扫码加入与撤回同时发生的两种结果。
+- [岗位入口浏览器测试](../tests/browser/station-reentry.spec.ts)在关页后重开固定入口和已用邀请，核对原身份；另开浏览器并尝试旧链接时，验证邀请只能兑换一次。
+
 ## 局域网入口自动化检查
 
 | 检查 | 自动化入口与范围 |

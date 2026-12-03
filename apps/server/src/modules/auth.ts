@@ -113,7 +113,7 @@ export function join(
     revokeSessions(db, previous);
     db.run('DELETE FROM sessions WHERE member_id=?', invite.memberId);
     db.run(
-      'UPDATE station_members SET name=? WHERE id=? AND station_id=?',
+      'UPDATE station_members SET name=?,has_joined=1 WHERE id=? AND station_id=?',
       memberName,
       invite.memberId,
       invite.stationId,

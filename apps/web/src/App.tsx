@@ -30,7 +30,7 @@ export function App() {
   const sessionVersion = useRef(0);
   const joining = path.pathname === '/join';
   const registering = path.pathname === '/register';
-  const role = path.pathname === '/station' ? 'station' : 'manager';
+  const role = joining || path.pathname === '/station' ? 'station' : 'manager';
   const activeSession = session?.role === role ? session : null;
   const navigate = useCallback((to: string, replace = false) => {
     if (replace) history.replaceState(null, '', to);
@@ -39,7 +39,6 @@ export function App() {
   }, []);
   const refresh = useCallback(
     async (showProgress = false) => {
-      if (joining) return;
       const version = ++sessionVersion.current;
       if (showProgress) {
         setError('');
@@ -72,7 +71,7 @@ export function App() {
         if (version === sessionVersion.current) setLoading(false);
       }
     },
-    [joining, role],
+    [role],
   );
   useEffect(() => {
     void refresh(true);
@@ -171,9 +170,7 @@ export function App() {
           )}
         </div>
       </header>
-      {joining ? (
-        <Access key={'join:' + path.hash} mode="station" token={token} onSession={sessionChanged} />
-      ) : error ? (
+      {error ? (
         <main className="workspace">
           <FormFeedback message={error} error />
           <button className="secondary" onClick={() => void refresh(true)}>
@@ -184,6 +181,14 @@ export function App() {
         <main className="workspace">
           <p role="status">正在检查会话…</p>
         </main>
+      ) : joining ? (
+        <Access
+          key={'join:' + path.hash + ':' + (activeSession?.actorId ?? '')}
+          mode="station"
+          token={token}
+          hasStationSession={Boolean(activeSession)}
+          onSession={sessionChanged}
+        />
       ) : !activeSession ? (
         <Access
           key={path.pathname}
@@ -213,7 +218,13 @@ export function App() {
       )}
       <footer className="page-footer">
         <span>StageLink · 课程原型</span>
-        <span>v0.1</span>
+        {activeSession?.role === 'station' && !joining ? (
+          <a href="/station" rel="bookmark">
+            岗位固定入口（可收藏）
+          </a>
+        ) : (
+          <span>v0.1</span>
+        )}
       </footer>
     </div>
   );

@@ -97,4 +97,16 @@ export const migrations = [
   DROP TABLE sessions_v1;
   CREATE UNIQUE INDEX one_member_session ON sessions(member_id) WHERE member_id IS NOT NULL;
   CREATE INDEX members_by_station ON station_members(station_id);`,
+  `ALTER TABLE station_members ADD COLUMN has_joined INTEGER NOT NULL DEFAULT 0 CHECK(has_joined IN (0,1));
+  -- 补发会重新创建邀请码，退出会删除会话。旧版加入事件仅记录岗位和姓名，同名时一并保留。
+  UPDATE station_members SET has_joined=1
+  WHERE arrived_at IS NOT NULL OR id=station_id
+    OR id IN (SELECT member_id FROM sessions WHERE member_id IS NOT NULL)
+    OR id NOT IN (SELECT member_id FROM invites)
+    OR ('station/' || id) IN (SELECT actor FROM requests)
+    OR (station_id, name || ' 已加入岗位') IN (
+      SELECT station_id,json_extract(payload,'$.summary') FROM events WHERE type='staff.joined'
+    );`,
+  `ALTER TABLE invites ADD COLUMN public_version TEXT NOT NULL DEFAULT '';
+  UPDATE invites SET public_version=lower(hex(randomblob(16)));`,
 ];

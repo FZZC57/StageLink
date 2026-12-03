@@ -194,9 +194,10 @@ export function snapshot(db: Store, activityId: string, session: Session, online
       session.stationId,
     );
     const throughSeq = db.one<{ seq: number }>('SELECT seq FROM activities WHERE id=?', activityId)!.seq;
-    const staff = db.all<StaffMember>(
+    const staff = db.all<Omit<StaffMember, 'hasJoined'> & { hasJoined: number }>(
       `SELECT m.id,m.station_id AS stationId,m.name,m.invited_at AS invitedAt,
-       m.arrived_at AS arrivedAt,i.expires_at AS inviteExpiresAt
+       m.arrived_at AS arrivedAt,m.has_joined AS hasJoined,i.expires_at AS inviteExpiresAt,
+       i.public_version AS inviteVersion
        FROM station_members m JOIN stations s ON s.id=m.station_id
        LEFT JOIN invites i ON i.member_id=m.id
        WHERE s.activity_id=? AND (? IS NULL OR m.station_id=?)
@@ -204,7 +205,7 @@ export function snapshot(db: Store, activityId: string, session: Session, online
       activityId,
       session.stationId,
       session.stationId,
-    );
+    ).map((member) => ({ ...member, hasJoined: Boolean(member.hasJoined) }));
     // 人数取自持久化的人员记录；不能用连接数或岗位准备标志推算。
     const attendance = stations.map((station) => {
       const members = staff.filter((member) => member.stationId === station.id);

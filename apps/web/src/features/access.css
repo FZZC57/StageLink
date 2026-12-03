@@ -106,6 +106,10 @@
   gap: 16px;
 }
 
+.access-fields + .access-fields {
+  margin-top: 22px;
+}
+
 .access-field-group {
   border: 1px solid #bdc2ca;
   border-radius: 11px;
@@ -193,6 +197,11 @@
 
 .access-screen a:hover {
   text-decoration: underline;
+}
+
+.access-fields a.primary {
+  display: inline-flex;
+  color: white;
 }
 
 .access-other-role a::after {

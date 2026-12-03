@@ -48,7 +48,7 @@ test('新负责人自行注册、建立活动，退出后能从原活动地址�
   }
 });
 
-test('开始日期和时刻须一起填写，保存并刷新后仍显示所选本地时间', async ({ browser }) => {
+test('用中文日历和时刻选择开始时间，成对校验并保存本地时刻', async ({ browser }) => {
   const service = await startService();
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' });
   const page = await context.newPage();
@@ -60,18 +60,48 @@ test('开始日期和时刻须一起填写，保存并刷新后仍显示所选�
     await page.getByRole('button', { name: '登录工作台' }).click();
     await page.getByRole('button', { name: /新建活动/ }).click();
     await page.getByLabel('活动名称').fill(name);
-    const date = page.getByLabel('开始日期', { exact: true });
-    const time = page.getByLabel('开始时刻', { exact: true });
+    const date = page.getByRole('button', { name: /开始日期/ });
+    const time = page.getByRole('button', { name: /开始时刻/ });
+    const calendar = page.getByRole('dialog', { name: '选择日期' });
+    const clock = page.getByRole('dialog', { name: '选择时间' });
     const submit = page.getByRole('button', { name: '创建并进入' });
 
-    await date.fill('2027-01-15');
+    async function chooseDate() {
+      await date.click({ position: { x: 10, y: 18 } });
+      await calendar.getByLabel('年份').fill('2027');
+      await calendar.getByLabel('年份').press('Tab');
+      await calendar.getByLabel('月份').selectOption('1');
+      await calendar.getByRole('button', { name: '2027年1月15日', exact: true }).click();
+      await expect(calendar).toBeHidden();
+    }
+
+    await date.focus();
+    await expect(date).toContainText('选择日期');
+    await date.press('Enter');
+    await expect(calendar).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(date).toBeFocused();
+    await expect(date).toContainText('选择日期');
+    await chooseDate();
     await submit.click();
     await expect(time).toBeFocused();
-    await date.fill('');
-    await time.fill('18:30');
+    await expect(time).toContainText('选择时间');
+    await date.click();
+    await calendar.getByRole('button', { name: /清除/ }).click();
+    await expect(date).toContainText('选择日期');
+
+    await time.click();
+    await clock.getByLabel('小时').selectOption('18');
+    await clock.getByLabel('分钟').selectOption('30');
+    await clock.getByRole('button', { name: '确定' }).click();
+    await expect(time).toContainText('18:30');
+    await time.click();
+    await clock.getByLabel('小时').selectOption('09');
+    await clock.getByRole('button', { name: '取消' }).click();
+    await expect(time).toContainText('18:30');
     await submit.click();
     await expect(date).toBeFocused();
-    await date.fill('2027-01-15');
+    await chooseDate();
     await submit.click();
 
     await expect(page.getByRole('heading', { name })).toBeVisible();
@@ -80,6 +110,126 @@ test('开始日期和时刻须一起填写，保存并刷新后仍显示所选�
     expect(await service.json('/api/activities', undefined, service.owner)).toMatchObject([
       { name, startsAt: '2027-01-16T02:30:00.000Z' },
     ]);
+  } finally {
+    await context.close();
+    await service.close();
+  }
+});
+
+test('接单截止时间按服务器当前时刻校验，修改后按本地所选分钟发布', async ({ browser }) => {
+  const service = await startService();
+  const context = await browser.newContext({ timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+  const page = await context.newPage();
+  const content = '请核对虚构讲座签到名单';
+  try {
+    const activity = await service.activity('虚构限时签到讲座', '讲座');
+    await service.station(activity.id, '签到');
+    service.at(Date.parse('2026-12-03T18:54:27+08:00'));
+    await page.clock.setFixedTime(new Date('2026-12-03T19:09:27+08:00'));
+    await page.goto(service.origin + '/?activity=' + activity.id);
+    await page.getByLabel('用户名').fill(service.username);
+    await page.getByLabel('密码').fill(service.password);
+    await page.getByRole('button', { name: '登录工作台' }).click();
+    const date = page.getByRole('button', { name: /^截止日期/ });
+    const time = page.getByRole('button', { name: /^截止时刻/ });
+    const publish = page.getByRole('button', { name: '发布指令' });
+    const instructions = page.getByLabel('指令内容');
+    const error = page.locator('.publish').getByRole('alert');
+    const snapshotUrl = service.origin + '/api/activities/' + activity.id + '/snapshot?role=manager';
+
+    async function chooseTime(minute: string) {
+      await time.click();
+      const dialog = page.getByRole('dialog', { name: '选择时间' });
+      await dialog.getByLabel('小时').selectOption('18');
+      await dialog.getByLabel('分钟').selectOption(minute);
+      await dialog.getByRole('button', { name: '确定' }).click();
+    }
+
+    await instructions.fill(content);
+    await date.click({ position: { x: 12, y: 16 } });
+    const calendar = page.getByRole('dialog', { name: '选择日期' });
+    await calendar.getByRole('button', { name: '2026年12月3日', exact: true }).click();
+    await publish.click();
+    await expect(error).toContainText('截止');
+    await expect(time).toBeFocused();
+    await chooseTime('54');
+    await publish.click();
+    await expect(error).toContainText('18:54');
+    await expect(instructions).toHaveValue(content);
+    await expect(time).toContainText('18:54');
+    expect(await (await page.request.get(snapshotUrl)).json()).toMatchObject({ tasks: [] });
+
+    await chooseTime('55');
+    await publish.click();
+    const task = page.getByRole('article').filter({ has: page.getByRole('heading', { name: content }) });
+    await expect(task).toContainText('18:55');
+    await expect(instructions).toHaveValue('');
+    await expect(date).toContainText('选择日期');
+    await expect(time).toContainText('选择时间');
+    expect(await (await page.request.get(snapshotUrl)).json()).toMatchObject({
+      tasks: [{ text: content, ackDeadline: Date.parse('2026-12-03T10:55:00Z'), state: 'PENDING' }],
+    });
+    await page.reload();
+    await expect(task).toContainText('18:55');
+  } finally {
+    await context.close();
+    await service.close();
+  }
+});
+
+test('旧服务下快捷截止时间能跨午夜，服务端拒绝后可原地修改发布', async ({ browser }) => {
+  const service = await startService();
+  const context = await browser.newContext({ timezoneId: 'Asia/Shanghai', locale: 'zh-CN' });
+  const page = await context.newPage();
+  try {
+    await page.routeWebSocket('**/ws?*', (client) => {
+      const upstream = client.connectToServer();
+      upstream.onMessage((data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.type === 'snapshot') {
+          delete frame.serverTime;
+          client.send(JSON.stringify(frame));
+        } else client.send(data);
+      });
+    });
+    const activity = await service.activity('虚构跨日讲座', '讲座');
+    await service.station(activity.id, '签到');
+    const now = new Date('2026-12-03T23:58:00+08:00');
+    service.at(now.getTime());
+    await page.clock.setFixedTime(now);
+    await page.goto(service.origin + '/?activity=' + activity.id);
+    await page.getByLabel('用户名').fill(service.username);
+    await page.getByLabel('密码').fill(service.password);
+    await page.getByRole('button', { name: '登录工作台' }).click();
+    const content = '请核对虚构夜场签到名单';
+    const instructions = page.getByLabel('指令内容');
+    const publish = page.getByRole('button', { name: '发布指令' });
+    const deadlineTime = page.getByRole('button', { name: /^截止时刻/ });
+    const error = page.locator('.publish-deadline').getByRole('alert');
+    await instructions.fill(content);
+    await page.getByRole('button', { name: '5 分钟后' }).click();
+    await expect(page.getByRole('button', { name: /^截止日期/ })).toContainText('2026年12月4日');
+    await expect(deadlineTime).toContainText('00:03');
+    service.at(Date.parse('2026-12-04T00:03:01+08:00'));
+    await publish.click();
+    await expect(error).toContainText('00:03');
+    await expect(instructions).toHaveValue(content);
+    await expect(deadlineTime).toContainText('00:03');
+
+    await deadlineTime.click();
+    const clock = page.getByRole('dialog', { name: '选择时间' });
+    await clock.getByLabel('分钟').selectOption('09');
+    await clock.getByRole('button', { name: '确定' }).click();
+    await expect(error).toHaveCount(0);
+    await publish.click();
+    const task = page.getByRole('article').filter({ has: page.getByRole('heading', { name: content }) });
+    await expect(task).toContainText('00:09');
+    const snapshot = await page.request.get(
+      service.origin + '/api/activities/' + activity.id + '/snapshot?role=manager',
+    );
+    expect(await snapshot.json()).toMatchObject({
+      tasks: [{ text: content, ackDeadline: Date.parse('2026-12-03T16:09:00Z') }],
+    });
   } finally {
     await context.close();
     await service.close();
@@ -225,10 +375,26 @@ test('邀请二维码区分本机回环地址与可分享地址', async ({ page 
   ];
   let inviteOrigin = cases[0].origin;
   let expiresAt = 0;
+  let snapshotClock: 'server' | 'hold' | 'legacy' = 'server';
   try {
     const activity = await service.activity('虚构邀请地址演练', '课程测试');
     await service.station(activity.id, '虚构入口岗');
-    await page.clock.install({ time: service.now() });
+    await page.clock.install({ time: service.now() + 7 * 86400000 });
+    await page.routeWebSocket('**/ws?*', (client) => {
+      const upstream = client.connectToServer();
+      upstream.onMessage((data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.type === 'snapshot') {
+          if (snapshotClock === 'hold') return;
+          if (snapshotClock === 'legacy') {
+            delete frame.serverTime;
+            client.send(JSON.stringify(frame));
+            return;
+          }
+        }
+        client.send(data);
+      });
+    });
     await page.route(
       (url) => url.pathname.endsWith('/renew'),
       async (route) => {
@@ -260,23 +426,38 @@ test('邀请二维码区分本机回环地址与可分享地址', async ({ page 
       );
       const qr = page.getByAltText('虚构入口人员加入二维码');
       if (item.localOnly) {
+        await expect(page.getByText('手机打不开链接？')).toHaveCount(0);
         await expect(qr).toHaveCount(0);
         await expect(page.getByRole('alert')).toContainText('当前邀请仅本机可用');
         await expect(page.getByRole('alert')).toContainText('npm run start:lan');
         await expect(page.getByRole('alert')).toContainText('手机访问地址登录，为此人补发邀请');
         await expect(page.getByRole('button', { name: '复制本机链接', exact: true })).toBeVisible();
       } else {
+        await page.getByText('手机打不开链接？').click();
+        await expect(page.getByLabel('手机连接测试地址')).toHaveValue(item.origin + '/api/health');
         await expect(qr).toBeVisible();
         await expect(qr).toHaveAttribute('src', /^data:image\/png;base64,/);
         await expect(page.getByRole('alert')).toHaveCount(0);
         await expect(page.getByRole('button', { name: '复制链接', exact: true })).toBeVisible();
       }
     }
+    snapshotClock = 'hold';
+    await page.clock.setSystemTime(service.now() - 7 * 86400000);
     await page.clock.fastForward(expiresAt - service.now() + 1000);
     await expect(page.getByRole('alert')).toContainText('邀请已过期');
+    await expect(page.getByText('邀请已过期，请补发', { exact: true })).toBeVisible();
     await expect(page.getByAltText('虚构入口人员加入二维码')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '复制链接', exact: true })).toBeDisabled();
     await expect(page.getByRole('link', { name: '在新标签页打开' })).toHaveCount(0);
+    snapshotClock = 'legacy';
+    await page.clock.setSystemTime(service.now() + 7 * 86400000);
+    await service.restart();
+    await expect(page.getByRole('button', { name: '复制链接', exact: true })).toBeEnabled();
+    await expect(page.getByAltText('虚构入口人员加入二维码')).toBeVisible();
+    await expect(page.getByText('邀请已过期，请补发', { exact: true })).toHaveCount(0);
+    service.at(expiresAt + 1000);
+    snapshotClock = 'server';
+    await expect(page.getByRole('button', { name: '复制链接', exact: true })).toBeDisabled();
   } finally {
     await service.close();
   }
@@ -383,6 +564,17 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
     await manager.getByRole('button', { name: '现场总览' }).click();
     await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
     await expect(checkInStatus).toContainText('到岗 2 / 3 人');
+    await manager.getByRole('button', { name: '岗位与邀请' }).click();
+    await expect(firstMember.getByRole('button', { name: '撤回名额' })).toHaveCount(0);
+    const unused = checkInInvitations.locator('[data-member-id="' + memberIds[2] + '"]');
+    await unused.getByRole('button', { name: '撤回名额' }).click();
+    await unused.getByRole('button', { name: '保留名额' }).click();
+    await unused.getByRole('button', { name: '撤回名额' }).click();
+    await unused.getByRole('button', { name: '确认撤回' }).click();
+    await expect(unused).toHaveCount(0);
+    await manager.getByRole('button', { name: '现场总览' }).click();
+    await expect(attendanceTotal).toHaveText(/2\s*\/\s*3\s*人/);
+    await expect(checkInStatus).toContainText('到岗 2 / 2 人');
     expect(pageErrors).toEqual([]);
   } finally {
     await Promise.all([desktop.close(), ...phones.map((phone) => phone.close())]);

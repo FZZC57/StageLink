@@ -47,6 +47,56 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     return response.headers.get('set-cookie')!.split(';')[0];
   }
 
+  it('同岗两人同时确认和完成，各自收到成功结果，岗位只记首次回执', async () => {
+    const { activity, station, path, owner } = await room();
+    const { invitations } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations',
+      { count: 2 },
+      service.owner,
+    );
+    const names = ['虚构小林', '虚构小陈'];
+    const workers = await Promise.all(
+      invitations.map(async (invite, index) => open(activity.id, await join(invite, names[index]))),
+    );
+    const { commandId, ok } = await owner.submit(
+      owner.message('publish', { stationId: station.id, text: '虚构现场清点' }),
+    );
+    expect(ok).toBe(true);
+    const baseline = (await owner.snapshot()).throughSeq;
+    async function submitBoth(type: 'ack' | 'complete') {
+      const results = await Promise.all(
+        workers.map((worker) => worker.submit(worker.message(type, { commandId }))),
+      );
+      expect(results).toMatchObject([
+        { ok: true, commandId },
+        { ok: true, commandId },
+      ]);
+    }
+
+    const acknowledgedAt = service.now();
+    await submitBoth('ack');
+    const completedAt = acknowledgedAt + 1000;
+    service.at(completedAt);
+    await submitBoth('complete');
+    service.at(completedAt + 1000);
+    await submitBoth('ack');
+    await submitBoth('complete');
+
+    for (const peer of [owner, ...workers]) {
+      const snapshot = await peer.snapshot();
+      expect(snapshot.tasks).toMatchObject([
+        { id: commandId, stationId: station.id, state: 'COMPLETED', acknowledgedAt, completedAt },
+      ]);
+      const events = snapshot.events.filter((event) => event.seq > baseline).reverse();
+      expect(events.map((event) => event.type)).toEqual(['command.acknowledged', 'command.completed']);
+      expect(events.map((event) => event.serverTime)).toEqual([acknowledgedAt, completedAt]);
+      for (const event of events) {
+        expect(event.payload).toMatchObject({ stationId: station.id, commandId });
+        expect(event.payload.summary).toMatch(/虚构签到岗（虚构小[林陈]）/);
+      }
+    }
+  });
+
   it('每人一份邀请，同岗加入不互踢；到岗按成员去重，断线和重启不改变人数', async () => {
     const { activity, station, path, owner } = await room();
     const created = await service.json<{ invitations: Invitation[] }>(
@@ -120,6 +170,36 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     expect(afterRenewal.attendance).toEqual(bothArrived.attendance);
     expect(afterRenewal.staff.find((member) => member.id === sessionA.actorId)?.arrivedAt).toBe(
       bothArrived.staff.find((member) => member.id === sessionA.actorId)?.arrivedAt,
+    );
+  });
+
+  it('仅负责人能撤回，扫码加入与撤回同时发生时只保留先完成的结果', async () => {
+    const { station, path, owner } = await room();
+    const { invitations } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations',
+      { count: 2 },
+      service.owner,
+    );
+    const [claimed, openSlot] = invitations;
+    const worker = await join(claimed, '虚构小陈');
+    const withdraw = (memberId: string, cookie: string) =>
+      service.http(path + '/invitations/' + memberId + '/withdraw', {}, cookie);
+    expect((await withdraw(openSlot.memberId, worker)).status).toBe(403);
+    expect((await withdraw(claimed.memberId, service.owner)).status).toBe(409);
+    const [withdrawal, admission] = await Promise.all([
+      withdraw(openSlot.memberId, service.owner),
+      service.http('/api/join', { token: token(openSlot), name: '虚构小周' }),
+    ]);
+    const expectedMembers = admission.ok ? 2 : 1;
+    expect([withdrawal.status, admission.status]).toEqual(admission.ok ? [409, 200] : [204, 403]);
+    const view = await owner.snapshot();
+    expect(view.staff).toHaveLength(expectedMembers);
+    expect(view.staff.every((member) => member.hasJoined)).toBe(true);
+    expect(view.attendance).toEqual([
+      { stationId: station.id, invitedCount: expectedMembers, arrivedCount: 0 },
+    ]);
+    expect(view.events.filter((event) => event.type === 'staff.invitation_withdrawn')).toHaveLength(
+      admission.ok ? 0 : 1,
     );
   });
 

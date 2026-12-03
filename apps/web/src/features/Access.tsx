@@ -10,18 +10,22 @@ export function Access({
   token,
   managerSearch = '',
   sessionEnded = false,
+  hasStationSession = false,
   onSession,
 }: {
   mode: 'station' | 'login' | 'register';
   token: string | null;
   managerSearch?: string;
   sessionEnded?: boolean;
+  hasStationSession?: boolean;
   onSession: (session: Session) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [switching, setSwitching] = useState(false);
   const joining = mode === 'station';
   const registering = mode === 'register';
+  const showForm = !joining || (token !== null && (!hasStationSession || switching));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -56,18 +60,38 @@ export function Access({
             <i />
           </span>
           <h1 id="access-title">
-            {joining ? '加入执行岗位' : registering ? '注册负责人账号' : '负责人登录'}
+            {hasStationSession
+              ? '岗位入口'
+              : joining
+                ? '加入执行岗位'
+                : registering
+                  ? '注册负责人账号'
+                  : '负责人登录'}
           </h1>
           <p>
-            {joining
-              ? token === null
-                ? '首次加入时，请扫描负责人发给你的专属二维码，或打开邀请链接。'
-                : '每份邀请仅供一人使用，请填写本人的称呼。'
-              : registering
-                ? '注册后即可创建活动、邀请组员。'
-                : '登录后即可管理活动、岗位和现场指令。'}
+            {hasStationSession
+              ? '这个浏览器已登录岗位，可以直接回去查看指令和回执。'
+              : joining
+                ? token === null
+                  ? '请用本人的邀请链接加入。如果已在其他浏览器加入，可回到原浏览器打开岗位工作台。'
+                  : '每份邀请仅供一人使用，请填写本人的称呼。'
+                : registering
+                  ? '注册后即可创建活动、邀请组员。'
+                  : '登录后即可管理活动、岗位和现场指令。'}
           </p>
         </header>
+        {hasStationSession && (
+          <div className="access-fields">
+            <a className="primary wide" href="/station">
+              返回我的岗位
+            </a>
+            {token && !switching && (
+              <button className="text-button" onClick={() => setSwitching(true)}>
+                改用这份邀请
+              </button>
+            )}
+          </div>
+        )}
         {sessionEnded && (
           <FormFeedback
             error
@@ -78,8 +102,11 @@ export function Access({
             }
           />
         )}
-        {(!joining || token !== null) && (
+        {showForm && (
           <form className="access-fields" onSubmit={submit} method="post">
+            {switching && (
+              <p className="access-hints">成功加入后，此浏览器将切换到这份邀请对应的成员身份。</p>
+            )}
             {!joining && (
               <div className="access-field-group">
                 <div className="access-field">
@@ -133,7 +160,9 @@ export function Access({
               {pending
                 ? '正在提交…'
                 : joining
-                  ? '加入岗位'
+                  ? switching
+                    ? '确认切换并加入'
+                    : '加入岗位'
                   : registering
                     ? '注册并进入工作台'
                     : '登录工作台'}

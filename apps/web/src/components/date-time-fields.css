@@ -1,0 +1,229 @@
+.calendar-mark {
+  display: inline-block;
+  position: relative;
+  width: 1.04em;
+  height: 1em;
+  border: 0.07em solid currentColor;
+  border-radius: 0.19em;
+  color: var(--muted);
+  font-size: 23px;
+}
+
+.calendar-mark::before {
+  content: '';
+  position: absolute;
+  inset: 0.2em 0 auto;
+  border-bottom: 0.065em solid currentColor;
+}
+
+.calendar-mark::after {
+  content: '';
+  position: absolute;
+  inset: -0.16em 19% auto;
+  height: 0.2em;
+  border-inline: 0.09em solid currentColor;
+}
+
+.date-time-fields {
+  container-type: inline-size;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.date-time-fields legend {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.date-time-fields legend small {
+  margin-inline-start: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.date-time-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.schedule-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #b9bac2;
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 15px;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.schedule-trigger.is-empty,
+.schedule-icon {
+  color: var(--muted);
+}
+.schedule-icon {
+  position: relative;
+  flex: none;
+}
+.schedule-icon.calendar-mark {
+  font-size: 16px;
+}
+.schedule-icon.time {
+  width: 17px;
+  height: 17px;
+  border: 1.4px solid currentColor;
+  border-radius: 50%;
+}
+.schedule-icon.time::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  width: 4px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 1.4px 1.4px;
+}
+
+.schedule-dialog {
+  width: min(374px, calc(100% - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 12px 48px rgb(0 0 0 / 16%);
+  overscroll-behavior: contain;
+}
+.schedule-dialog::backdrop {
+  background: rgb(25 26 31 / 30%);
+}
+.schedule-sheet {
+  padding: clamp(16px, 4vw, 24px);
+}
+.schedule-sheet > header {
+  margin-bottom: 16px;
+}
+.schedule-sheet h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.schedule-actions {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.schedule-actions .text-button {
+  margin-inline-end: auto;
+}
+.schedule-time {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.calendar-toolbar,
+.calendar-month-fields,
+.calendar-year {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.calendar-toolbar {
+  justify-content: space-between;
+}
+.calendar-month-fields input,
+.calendar-month-fields select {
+  margin: 0;
+  min-height: 44px;
+  padding: 6px;
+  font-size: 16px;
+}
+.calendar-month-fields input {
+  width: 4.6em;
+}
+.calendar-month-fields select {
+  width: auto;
+}
+.calendar-prev,
+.calendar-next,
+.calendar-day {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+}
+.calendar-prev,
+.calendar-next {
+  width: 44px;
+  color: var(--blue);
+  font-size: 24px;
+}
+.calendar-weekdays,
+.calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+.calendar-weekdays {
+  margin-block: 14px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.calendar-day {
+  font-variant-numeric: tabular-nums;
+}
+.calendar-day[aria-current='date'] {
+  color: var(--blue);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.calendar-day[aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+.calendar-year-error {
+  margin: 6px 0;
+  color: #9a3029;
+  font-size: 13px;
+}
+@media (hover: hover) {
+  .schedule-trigger:hover {
+    border-color: var(--muted);
+  }
+  .calendar-prev:enabled:hover,
+  .calendar-next:enabled:hover,
+  .calendar-day:enabled:not([aria-pressed='true']):hover {
+    background: var(--subtle);
+  }
+}
+
+@container (max-width: 270px) {
+  .schedule-trigger {
+    padding-inline: 8px;
+  }
+  .schedule-trigger:not(.is-empty) .schedule-icon {
+    display: none;
+  }
+}

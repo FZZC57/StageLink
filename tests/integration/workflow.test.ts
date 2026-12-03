@@ -424,25 +424,27 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     const activity = await service.activity('虚构设施巡查', '虚构课程测试');
     const station = await service.station(activity.id, '虚构器材岗');
     const path = '/api/activities/' + activity.id + '/stations/' + station.id + '/invitations';
-    const created = await service.json<{ invitations: { memberId: string; url: string }[] }>(
-      path,
-      { count: 1 },
-      service.owner,
-    );
+    type Invitation = { memberId: string; url: string; expiresAt: number; inviteVersion: string };
+    const created = await service.json<{ invitations: Invitation[] }>(path, { count: 1 }, service.owner);
     const memberId = created.invitations[0].memberId;
     const oldToken = new URLSearchParams(new URL(created.invitations[0].url).hash.slice(1)).get('token');
     async function replace() {
-      const invite = await service.json<{ url: string; expiresAt: number }>(
-        path + '/' + memberId + '/renew',
-        {},
-        service.owner,
-      );
+      const invite = await service.json<Invitation>(path + '/' + memberId + '/renew', {}, service.owner);
       return {
         token: new URLSearchParams(new URL(invite.url).hash.slice(1)).get('token'),
         expiresAt: invite.expiresAt,
+        inviteVersion: invite.inviteVersion,
       };
     }
     const invite = await replace();
+    expect(invite.expiresAt).toBe(created.invitations[0].expiresAt);
+    expect(invite.inviteVersion).toEqual(expect.any(String));
+    expect(invite.inviteVersion).not.toBe(created.invitations[0].inviteVersion);
+    const snapshot = await (await open(activity.id, service.owner)).snapshot();
+    expect(snapshot.staff.find((member) => member.id === memberId)?.inviteVersion).toBe(
+      invite.inviteVersion,
+    );
+    expect((await service.http('/api/join', { token: invite.inviteVersion })).ok).toBe(false);
     expect((await service.http('/api/join', { token: oldToken })).ok).toBe(false);
     // 新增人员邀请不会替换整岗；最初那份邀请仍可供另一位虚构人员加入。
     const colleagueCookie = await station.join();

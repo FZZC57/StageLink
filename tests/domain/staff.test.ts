@@ -8,7 +8,11 @@ import type { Operation, Session } from '@stagelink/contracts';
 import { applyOperation } from '../../apps/server/src/domain/commands.js';
 import { createActivity, createStation } from '../../apps/server/src/modules/activities.js';
 import { digest, join, resolveSession } from '../../apps/server/src/modules/auth.js';
-import { createInvitations, renewInvitation } from '../../apps/server/src/modules/staff.js';
+import {
+  createInvitations,
+  renewInvitation,
+  withdrawInvitation,
+} from '../../apps/server/src/modules/staff.js';
 import { migrations } from '../../apps/server/src/persistence/schema.js';
 import { Store } from '../../apps/server/src/persistence/store.js';
 
@@ -303,6 +307,60 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     expect(member(first.memberId)).toMatchObject({ name: '虚构小林', invitedAt: 30, arrivedAt: 45 });
     expect(count('station_members')).toBe(2);
     expect(count('sessions')).toBe(2);
+  });
+
+  it('旧库升级可撤回未用的过期邀请，保留沿用默认姓名、已退出并获补发的成员', () => {
+    const file = pathJoin(directory, 'withdraw-v3.sqlite');
+    const old = new Database(file);
+    try {
+      for (const migration of migrations.slice(0, 3)) old.exec(migration);
+      old.pragma('user_version = 3');
+      old.exec(`
+        INSERT INTO users VALUES('owner','虚构负责人','fixture');
+        INSERT INTO activities VALUES('event','owner','虚构比赛','','','','',1);
+        INSERT INTO stations VALUES('desk','event','虚构检录岗','','READY','');
+        INSERT INTO station_members VALUES('first','desk','待加入人员 1',10,NULL),
+          ('second','desk','待加入人员 2',10,NULL);
+        INSERT INTO invites VALUES('reissued','desk','first',90),('never-used','desk','second',90);
+        INSERT INTO events VALUES('entry','event',1,'desk','staff.joined',20,
+          '{"stationId":"desk","summary":"待加入人员 1 已加入岗位"}');
+      `);
+    } finally {
+      old.close();
+    }
+    const upgraded = new Store(file);
+    try {
+      const versions = upgraded.all<{ public_version: string }>('SELECT public_version FROM invites');
+      expect(versions).toHaveLength(2);
+      expect(versions.every((row) => /^[0-9a-f]{32}$/.test(row.public_version))).toBe(true);
+      expect(new Set(versions.map((row) => row.public_version)).size).toBe(2);
+      expect(() => withdrawInvitation(upgraded, 'event', 'desk', 'first', 100)).toThrow('已加入岗位');
+      expect(withdrawInvitation(upgraded, 'event', 'desk', 'second', 100).events).toHaveLength(1);
+      expect(upgraded.all('SELECT id FROM station_members')).toEqual([{ id: 'first' }]);
+      expect(upgraded.all('SELECT token_hash FROM invites')).toEqual([{ token_hash: 'reissued' }]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it('撤回未使用名额与记录一起提交，重复撤回和再次增员不会覆盖其他名额', () => {
+    const [first, second, third] = createInvitations(db, activityId, stationId, 3, 30, 90).invitations;
+    const remove = () => withdrawInvitation(db, activityId, stationId, second.memberId, 100);
+    db.connection.exec(`CREATE TEMP TRIGGER reject_withdraw BEFORE INSERT ON events
+      WHEN NEW.type='staff.invitation_withdrawn' BEGIN SELECT RAISE(ABORT,'test withdraw failure'); END;`);
+    expect(remove).toThrow('test withdraw failure');
+    expect(count('station_members')).toBe(3);
+    expect(count('invites')).toBe(3);
+    db.connection.exec('DROP TRIGGER reject_withdraw');
+    expect(remove().events.map((event) => event.type)).toEqual(['staff.invitation_withdrawn']);
+    expect(remove().events).toEqual([]);
+    const added = createInvitations(db, activityId, stationId, 1, 101, 200).invitations[0];
+    expect(new Set([first.name, third.name, added.name]).size).toBe(3);
+    join(db, added.token, 105, 10);
+    const renewed = renewInvitation(db, activityId, stationId, added.memberId, 110, 200).invitation;
+    db.run('DELETE FROM sessions WHERE member_id=?', added.memberId);
+    expect(() => withdrawInvitation(db, activityId, stationId, added.memberId, 120)).toThrow('已加入岗位');
+    expect(join(db, renewed.token, 125, 20).event.type).toBe('staff.joined');
   });
 
   it('加入事件失败时，消费邀请码、改名和会话替换一起回滚', () => {

@@ -1,134 +1,38 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 import type { FormEvent } from 'react';
-import QRCode from 'qrcode';
 import type { Snapshot, Station } from '@stagelink/contracts';
 import { MAX_STAFF_INVITATIONS } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
-import { dateTime } from '../components/format';
+import { attendanceLabel, dateTime } from '../components/format';
+import { InvitationLink, type Invite } from './InvitationLink';
 
-type Invite = { memberId: string; name: string; url: string; expiresAt: number };
 type StaffMember = Snapshot['staff'][number];
-
-function isLoopbackInvite(url: string) {
-  const hostname = new URL(url).hostname
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
-  return (
-    hostname === 'localhost' ||
-    hostname.endsWith('.localhost') ||
-    hostname === '::1' ||
-    /^127(?:\.\d{1,3}){3}$/.test(hostname)
-  );
-}
-
-function InvitationLink({ invite }: { invite: Invite }) {
-  const [qr, setQr] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const link = useRef<HTMLInputElement>(null);
-  const localOnly = isLoopbackInvite(invite.url);
-  const [expired, setExpired] = useState(() => invite.expiresAt <= Date.now());
-  useEffect(() => {
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, invite.expiresAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [invite.expiresAt]);
-  useEffect(() => {
-    let active = true;
-    setQr('');
-    setError('');
-    setNotice('');
-    if (!localOnly && !expired)
-      void QRCode.toDataURL(invite.url, { width: 224, margin: 4, errorCorrectionLevel: 'M' })
-        .then((value) => {
-          if (active) setQr(value);
-        })
-        .catch(() => {
-          if (active) setError('二维码未能生成，可以复制完整加入链接。');
-        });
-    return () => {
-      active = false;
-    };
-  }, [invite, localOnly, expired]);
-  async function copy() {
-    try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(invite.url);
-      else {
-        link.current?.select();
-        if (!document.execCommand('copy')) throw new Error();
-      }
-      setNotice(localOnly ? '已复制本机链接，仅供这台电脑使用' : '已复制人员邀请链接');
-    } catch {
-      link.current?.select();
-      setNotice('请长按或按 Ctrl+C 复制选中的链接。');
-    }
-  }
-  return (
-    <div className={'invite-result' + (localOnly || expired ? ' local-invite' : '')}>
-      {!localOnly && !expired && qr && (
-        <img alt={invite.name + '加入二维码'} width={144} height={144} src={qr} />
-      )}
-      <div>
-        {localOnly ? (
-          <div className="feedback error" role="alert">
-            <p>当前邀请仅本机可用，手机无法通过此链接访问。</p>
-            <p>
-              请先在电脑终端运行 <code>npm run start:lan</code>
-              ，再从终端显示的手机访问地址登录，为此人补发邀请。手机与电脑需连接同一网络。
-            </p>
-          </div>
-        ) : (
-          <p>此邀请限一位工作人员加入</p>
-        )}
-        {expired ? (
-          <p className="feedback error" role="alert">
-            邀请已过期，请补发此人的加入链接。
-          </p>
-        ) : (
-          <small>一次有效 · {dateTime(invite.expiresAt)} 前使用</small>
-        )}
-        <label>
-          {localOnly ? '本机加入链接' : '加入链接'}
-          <input readOnly ref={link} value={invite.url} onFocus={(event) => event.target.select()} />
-        </label>
-        <div className="button-row">
-          <button className="secondary" onClick={copy} disabled={expired}>
-            {localOnly ? '复制本机链接' : '复制链接'}
-          </button>
-          {!expired && (
-            <a className="secondary" href={invite.url} target="_blank" rel="noopener noreferrer">
-              在新标签页打开
-            </a>
-          )}
-        </div>
-        <FormFeedback error message={error} />
-        <FormFeedback message={notice} />
-      </div>
-    </div>
-  );
-}
 
 function StationInvitations({
   activityId,
   station,
   members,
   blocked,
+  serverTime,
 }: {
   activityId: string;
   station: Station;
   members: StaffMember[];
   blocked: boolean;
+  serverTime: number | null;
 }) {
   const [count, setCount] = useState('1');
   const [invitations, setInvitations] = useState<Record<string, Invite>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [confirmWithdrawal, setConfirmWithdrawal] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const base = '/activities/' + activityId + '/stations/' + station.id + '/invitations';
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setConfirmWithdrawal(null);
     setPending('batch');
     setError('');
     setNotice('');
@@ -147,6 +51,7 @@ function StationInvitations({
     }
   }
   async function renew(memberId: string) {
+    setConfirmWithdrawal(null);
     setPending(memberId);
     setError('');
     setNotice('');
@@ -155,6 +60,26 @@ function StationInvitations({
       setInvitations((saved) => ({ ...saved, [memberId]: invite }));
       setExpanded(memberId);
       setNotice('已补发此人的邀请，工作人员总数不变。旧链接已失效，新设备加入后此人的旧设备退出。');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(null);
+    }
+  }
+  async function withdraw(member: StaffMember) {
+    setPending('withdraw');
+    setError('');
+    setNotice('');
+    try {
+      await api(base + '/' + member.id + '/withdraw', {});
+      setInvitations((saved) => {
+        const next = { ...saved };
+        delete next[member.id];
+        return next;
+      });
+      setExpanded((id) => (id === member.id ? null : id));
+      setConfirmWithdrawal(null);
+      setNotice('已撤回「' + member.name + '」的名额。');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -196,16 +121,24 @@ function StationInvitations({
           {members.map((member) => {
             const invite = invitations[member.id];
             const showLink = expanded === member.id && invite;
+            const replaced =
+              invite &&
+              (member.inviteVersion && invite.inviteVersion
+                ? member.inviteVersion !== invite.inviteVersion
+                : member.inviteExpiresAt !== invite.expiresAt);
+            const unclaimed = member.hasJoined === false && member.arrivedAt === null;
+            const expired =
+              serverTime !== null && member.inviteExpiresAt !== null && member.inviteExpiresAt <= serverTime;
             return (
               <li key={member.id} data-member-id={member.id}>
                 <div className="member-heading">
                   <strong>{member.name || '待加入人员'}</strong>
                   <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
-                    {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+                    {attendanceLabel(member)}
                   </span>
                 </div>
                 {member.arrivedAt !== null && <small>到岗时间 {dateTime(member.arrivedAt)}</small>}
-                {member.inviteExpiresAt !== null && member.inviteExpiresAt <= Date.now() && (
+                {expired && (
                   <small className="invitation-expired">邀请已过期，请补发</small>
                 )}
                 <div className="button-row">
@@ -225,14 +158,44 @@ function StationInvitations({
                   >
                     {pending === member.id ? '正在补发…' : '补发加入链接'}
                   </button>
+                  {unclaimed && confirmWithdrawal !== member.id && (
+                    <button
+                      className="text-button"
+                      disabled={blocked || pending !== null}
+                      onClick={() => setConfirmWithdrawal(member.id)}
+                    >
+                      撤回名额
+                    </button>
+                  )}
                 </div>
+                {unclaimed && confirmWithdrawal === member.id && (
+                  <div>
+                    <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
+                    <div className="button-row">
+                      <button
+                        className="secondary"
+                        disabled={blocked || pending !== null}
+                        onClick={() => withdraw(member)}
+                      >
+                        {pending === 'withdraw' ? '正在撤回…' : '确认撤回'}
+                      </button>
+                      <button
+                        className="text-button"
+                        disabled={pending !== null}
+                        onClick={() => setConfirmWithdrawal(null)}
+                      >
+                        保留名额
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {showLink &&
                   (member.inviteExpiresAt === null ? (
                     <p className="muted">此邀请已使用。如需更换设备，请补发此人的邀请。</p>
-                  ) : member.inviteExpiresAt > invite.expiresAt ? (
-                    <p className="muted">这份邀请已被补发的链接替换。请使用最新链接。</p>
+                  ) : replaced ? (
+                    <p className="muted">这份邀请已被替换，请使用最新补发的链接。</p>
                   ) : (
-                    <InvitationLink key={invite.url} invite={invite} />
+                    <InvitationLink key={invite.url} invite={invite} expired={expired} />
                   ))}
               </li>
             );
@@ -245,7 +208,29 @@ function StationInvitations({
   );
 }
 
-export function Stations({ snapshot, blocked }: { snapshot: Snapshot; blocked: boolean }) {
+export function Stations({
+  snapshot,
+  blocked,
+  getServerTime,
+}: {
+  snapshot: Snapshot;
+  blocked: boolean;
+  getServerTime: () => number | null;
+}) {
+  const [, refreshTime] = useReducer((revision: number) => revision + 1, 0);
+  const serverTime = getServerTime();
+  let nextExpiry = Infinity;
+  for (const { inviteExpiresAt } of snapshot.staff) {
+    if (serverTime !== null && inviteExpiresAt !== null && inviteExpiresAt > serverTime) {
+      nextExpiry = Math.min(nextExpiry, inviteExpiresAt);
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry) || serverTime === null) return;
+    const remaining = nextExpiry - (getServerTime() ?? serverTime);
+    const timer = window.setTimeout(refreshTime, Math.max(0, Math.min(remaining, 2_147_483_647)));
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry, serverTime, getServerTime, snapshot.staff]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -274,8 +259,9 @@ export function Stations({ snapshot, blocked }: { snapshot: Snapshot; blocked: b
       <section className="panel">
         <h2>人员邀请</h2>
         <details className="invite-instructions">
-          <summary>邀请与补发说明</summary>
+          <summary>人数调整与邀请说明</summary>
           <p>一人一份邀请，每次可新增 1–{MAX_STAFF_INVITATIONS} 人。链接仅限使用一次。</p>
+          <p>需要减少人数时，在待加入人员的名额上选择「撤回名额」。</p>
           <p>补发给同一人会替换旧链接。对方在新设备加入后，旧设备将退出。</p>
         </details>
         {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
@@ -286,6 +272,7 @@ export function Stations({ snapshot, blocked }: { snapshot: Snapshot; blocked: b
             station={station}
             members={snapshot.staff.filter((member) => member.stationId === station.id)}
             blocked={blocked}
+            serverTime={serverTime}
           />
         ))}
       </section>

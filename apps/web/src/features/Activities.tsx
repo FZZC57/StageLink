@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { Activity } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
+import { DateTimeFields, type DateTimeValue } from '../components/DateTimeFields';
 import { activityStartTime } from '../components/format';
 import './activities.css';
 
@@ -48,46 +49,10 @@ function ActivityRow({ activity, open }: { activity: Activity; open: () => void 
   );
 }
 
-function ActivityStartFields() {
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
-  return (
-    <fieldset className="activity-start">
-      <legend>
-        开始时间 <small>可选</small>
-      </legend>
-      <div className="activity-start-inputs">
-        <label>
-          <input
-            type="date"
-            name="startDate"
-            aria-label="开始日期"
-            max="9999-12-31"
-            value={date}
-            required={Boolean(time)}
-            onChange={(event) => setDate(event.target.value)}
-          />
-          {!date && <span aria-hidden="true">选择日期</span>}
-        </label>
-        <label>
-          <input
-            type="time"
-            name="startTime"
-            aria-label="开始时刻"
-            value={time}
-            required={Boolean(date)}
-            onChange={(event) => setTime(event.target.value)}
-          />
-          {!time && <span aria-hidden="true">选择时间</span>}
-        </label>
-      </div>
-    </fieldset>
-  );
-}
-
 export function Activities({ enter }: { enter: (id: string, setup?: boolean) => void }) {
   const [activities, setActivities] = useState<Activity[] | null>(null);
   const [editing, setEditing] = useState(false);
+  const [start, setStart] = useState<DateTimeValue>({ date: '', time: '' });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const refresh = useCallback(async () => {
@@ -103,13 +68,19 @@ export function Activities({ enter }: { enter: (id: string, setup?: boolean) => 
   }, [refresh]);
   function toggleForm() {
     setEditing(!editing);
+    setStart({ date: '', time: '' });
     setError('');
   }
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const date = String(data.get('startDate') ?? '');
-    const time = String(data.get('startTime') ?? '');
+    const { date, time } = start;
+    if (Boolean(date) !== Boolean(time)) {
+      const missing = event.currentTarget.elements.namedItem(date ? 'startTime' : 'startDate');
+      setError(date ? '请选择活动的开始时刻。' : '请选择活动的开始日期。');
+      if (missing instanceof HTMLButtonElement) missing.focus();
+      return;
+    }
     setPending(true);
     setError('');
     try {
@@ -157,7 +128,17 @@ export function Activities({ enter }: { enter: (id: string, setup?: boolean) => 
               活动地点
               <input name="location" placeholder="输入场地或地址" maxLength={160} />
             </label>
-            <ActivityStartFields />
+            <DateTimeFields
+              fieldPrefix="start"
+              labelPrefix="开始"
+              legend="开始时间"
+              disabled={pending}
+              value={start}
+              onChange={(next) => {
+                setStart(next);
+                setError('');
+              }}
+            />
             <label className="span-all">
               活动说明
               <textarea name="description" maxLength={400} rows={3} />

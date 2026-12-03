@@ -55,7 +55,7 @@ function publish(
     requireStation(db, op.activityId, stationId),
   );
   if (ackDeadline != null && ackDeadline <= now)
-    throw new DomainError('DEADLINE_PASSED', '请设置将来的接单截止时间');
+    throw new DomainError('DEADLINE_PASSED', '接单截止时间已到，请选择晚于服务器当前时间的时刻。');
   const id = randomUUID();
   db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
   for (const station of stations) {
@@ -110,6 +110,7 @@ function recordReceipt(
   db: Store,
   op: Extract<Operation, { type: 'ack' | 'complete' | 'reportIssue' | 'resume' }>,
   station: Station,
+  memberId: string,
   now: number,
   events: BusinessEvent[],
 ): Outcome {
@@ -181,8 +182,14 @@ function recordReceipt(
     commandId,
     station.id,
   );
+  const member = db.one<{ name: string }>(
+    'SELECT name FROM station_members WHERE id=? AND station_id=?',
+    memberId,
+    station.id,
+  );
+  const actor = member ? `${station.name}（${member.name}）` : station.name;
   events.push(
-    recordEvent(db, op.activityId, station.id, eventType, station.name + ' ' + summary, now, commandId),
+    recordEvent(db, op.activityId, station.id, eventType, actor + ' ' + summary, now, commandId),
   );
   return { ok: true, commandId };
 }
@@ -228,7 +235,7 @@ function change(
   }
   return op.type === 'ready'
     ? reportReadiness(db, op, station, now, events)
-    : recordReceipt(db, op, station, now, events);
+    : recordReceipt(db, op, station, session.actorId, now, events);
 }
 
 function operationKey(activityId: string, session: Session, requestId: string) {

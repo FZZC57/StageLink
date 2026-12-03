@@ -41,6 +41,8 @@ export function Room({
   const presenceCurrent = state.phase === 'live';
   const blocked = state.phase !== 'live' || state.action !== 'idle';
   const toolbarFeedback = snapshot && !state.failed && state.action !== 'unknown';
+  const deadlineFeedback =
+    manager && snapshot && view === 'overview' && state.feedbackTarget === 'deadline';
   return (
     <main className={'workspace live-room' + (manager ? '' : ' station-workspace')}>
       {manager && (
@@ -117,7 +119,9 @@ export function Room({
         </button>
       )}
       <div className="action-note">
-        {!toolbarFeedback && <FormFeedback message={state.feedback} error={state.failed} />}
+        {!toolbarFeedback && !deadlineFeedback && (
+          <FormFeedback message={state.feedback} error={state.failed} />
+        )}
         {state.action === 'unknown' && (
           <div className="button-row">
             <button
@@ -142,7 +146,7 @@ export function Room({
       ) : view === 'records' ? (
         <Records snapshot={snapshot} role={session.role} />
       ) : view === 'stations' && manager ? (
-        <Stations snapshot={snapshot} blocked={blocked} />
+        <Stations snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
       ) : manager ? (
         <>
           <div className="stats" role="group" aria-label="活动现场数据">
@@ -184,6 +188,9 @@ export function Room({
               blocked={blocked}
               send={connection.send}
               publishedId={state.publishedId}
+              getServerTime={connection.getServerTime}
+              deadlineFeedback={deadlineFeedback ? state.feedback : ''}
+              clearDeadlineFeedback={connection.clearDeadlineFeedback}
               onAddStation={() => setView('stations')}
             />
             <div className="stack">

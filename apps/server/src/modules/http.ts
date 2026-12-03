@@ -22,7 +22,7 @@ import {
   resolveSession,
   revokeSessions,
 } from './auth.js';
-import { createInvitations, renewInvitation } from './staff.js';
+import { createInvitations, renewInvitation, withdrawInvitation } from './staff.js';
 import {
   createActivity,
   createStation,
@@ -234,6 +234,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     requireStation(db, req.params.id, req.params.sid);
   }
   function invitationView(invitation: {
+    inviteVersion: string;
     memberId: string;
     name: string;
     token: string;
@@ -286,6 +287,16 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       );
       hub.publish(renewed.events);
       return invitationView(renewed.invitation);
+    },
+  );
+  app.post<{ Params: StationParams & { memberId: string } }>(
+    '/api/activities/:id/stations/:sid/invitations/:memberId/withdraw',
+    async (req, reply) => {
+      authorizeInvitations(req);
+      const { id, sid, memberId } = req.params;
+      const { events } = withdrawInvitation(db, id, sid, memberId, now());
+      hub.publish(events);
+      return reply.code(204).send();
     },
   );
   app.get<{ Params: { id: string } }>('/api/activities/:id/snapshot', async (req) => {

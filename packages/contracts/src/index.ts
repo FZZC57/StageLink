@@ -62,7 +62,9 @@ export const staffMemberSchema = z.object({
   name: z.string(),
   invitedAt: timestamp,
   arrivedAt: timestamp.nullable(),
+  hasJoined: z.boolean().optional(),
   inviteExpiresAt: timestamp.nullable(),
+  inviteVersion: id.nullable().optional(),
 });
 export const stationAttendanceSchema = z.object({
   stationId: id,
@@ -157,7 +159,7 @@ export const resultSchema = z.object({
   commandId: id.optional(),
 });
 export const serverMessageSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('snapshot'), snapshot: snapshotSchema }),
+  z.object({ type: z.literal('snapshot'), snapshot: snapshotSchema, serverTime: timestamp.optional() }),
   z.object({ type: z.literal('event'), event: businessEventSchema }),
   resultSchema,
 ]);
