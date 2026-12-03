@@ -87,9 +87,14 @@ function Invitation({
               加入链接
               <input readOnly ref={link} value={invite.url} onFocus={(event) => event.target.select()} />
             </label>
-            <button className="secondary" onClick={copy}>
-              复制链接
-            </button>
+            <div className="button-row">
+              <button className="secondary" onClick={copy}>
+                复制链接
+              </button>
+              <a className="secondary" href={invite.url} target="_blank" rel="noopener noreferrer">
+                在新标签页打开
+              </a>
+            </div>
           </div>
         </div>
       )}
@@ -99,15 +104,7 @@ function Invitation({
   );
 }
 
-export function Stations({
-  snapshot,
-  blocked,
-  refresh,
-}: {
-  snapshot: Snapshot;
-  blocked: boolean;
-  refresh: () => void;
-}) {
+export function Stations({ snapshot, blocked }: { snapshot: Snapshot; blocked: boolean }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -125,7 +122,6 @@ export function Stations({
       });
       form.reset();
       setNotice('已添加「' + station.name + '」');
-      refresh();
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

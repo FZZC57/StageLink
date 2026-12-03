@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import type { BusinessEvent, Snapshot } from '@stagelink/contracts';
+import type { BusinessEvent, Session, Snapshot } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { dateTime } from '../components/format';
 import { FormFeedback } from '../components/FormFeedback';
 
-export function Records({ snapshot }: { snapshot: Snapshot }) {
+export function Records({ snapshot, role }: { snapshot: Snapshot; role: Session['role'] }) {
   const [pages, setPages] = useState<BusinessEvent[][]>([]);
   const [stationId, setStationId] = useState('');
   const [query, setQuery] = useState('');
@@ -24,6 +24,8 @@ export function Records({ snapshot }: { snapshot: Snapshot }) {
     try {
       const page = await api<BusinessEvent[]>(
         '/activities/' + snapshot.activity.id + '/records?beforeSeq=' + before,
+        undefined,
+        role,
       );
       setPages([...pages, page]);
     } catch (cause) {

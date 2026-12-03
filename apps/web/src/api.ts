@@ -1,3 +1,5 @@
+import type { Session } from '@stagelink/contracts';
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -7,8 +9,14 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, data?: unknown): Promise<T> {
-  const response = await fetch('/api' + path, {
+export async function api<T>(
+  path: string,
+  data?: unknown,
+  role: Session['role'] = 'manager',
+): Promise<T> {
+  const url = new URL('/api' + path, location.origin);
+  url.searchParams.set('role', role);
+  const response = await fetch(url, {
     method: data === undefined ? 'GET' : 'POST',
     credentials: 'same-origin',
     headers: data === undefined ? undefined : { 'Content-Type': 'application/json' },

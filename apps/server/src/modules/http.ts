@@ -1,10 +1,27 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { activityInputSchema, joinSchema, loginSchema, stationInputSchema } from '@stagelink/contracts';
+import {
+  activityInputSchema,
+  joinSchema,
+  loginSchema,
+  sessionSchema,
+  stationInputSchema,
+  type Session,
+} from '@stagelink/contracts';
 import { DomainError, forbidden, unauthorized } from '../domain/errors.js';
 import { lookupOutcome } from '../domain/commands.js';
 import type { Config } from '../config.js';
+import type { Store } from '../persistence/store.js';
 import type { Hub } from '../realtime/hub.js';
-import { digest, join, login, newInvite, resolveSession } from './auth.js';
+import {
+  digest,
+  findSession,
+  join,
+  login,
+  newInvite,
+  registerManager,
+  resolveSession,
+  revokeSessions,
+} from './auth.js';
 import {
   createActivity,
   createStation,
@@ -16,11 +33,44 @@ import {
   snapshot,
 } from './activities.js';
 
-const sessionCookie = 'stagelink_session';
-export function sessionHash(req: FastifyRequest) {
-  const secret = req.cookies[sessionCookie];
-  if (!secret || secret.length > 100) throw unauthorized();
-  return digest(secret);
+const legacyCookie = 'stagelink_session';
+const sessionCookies: Record<Session['role'], string> = {
+  manager: 'stagelink_manager_session',
+  station: 'stagelink_station_session',
+};
+
+function cookieSession(db: Store, req: FastifyRequest, cookieName: string, now: number) {
+  const secret = req.cookies[cookieName];
+  if (!secret || secret.length > 100) return null;
+  const hash = digest(secret);
+  const session = findSession(db, hash, now);
+  return session ? { hash, session, cookieName } : null;
+}
+
+export function requestSession(db: Store, req: FastifyRequest, now: number) {
+  const rawRole = (req.query as { role?: unknown } | undefined)?.role;
+  const requested = sessionSchema.shape.role.optional().safeParse(rawRole);
+  if (!requested.success) throw new DomainError('INVALID_INPUT', '工作台身份无效');
+  const legacy = cookieSession(db, req, legacyCookie, now);
+  function credential(role: Session['role']) {
+    const scoped = cookieSession(db, req, sessionCookies[role], now);
+    if (scoped?.session.role === role) return scoped;
+    if (legacy?.session.role === role) return legacy;
+    return null;
+  }
+  if (requested.data) {
+    const selected = credential(requested.data);
+    if (!selected) throw unauthorized();
+    return selected;
+  }
+  const manager = credential('manager');
+  const station = credential('station');
+  if (manager && station) {
+    throw new DomainError('ROLE_REQUIRED', '浏览器同时登录了负责人和岗位，请指定工作台身份');
+  }
+  const selected = manager ?? station;
+  if (!selected) throw unauthorized();
+  return selected;
 }
 
 function readBody<T>(
@@ -34,9 +84,15 @@ function readBody<T>(
 
 export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now: () => number) {
   const db = app.db;
-  const session = (req: FastifyRequest) => resolveSession(db, sessionHash(req), now());
+  const session = (req: FastifyRequest) => requestSession(db, req, now()).session;
+  const cookieOptions = {
+    httpOnly: true,
+    sameSite: 'strict' as const,
+    secure: config.secure,
+    path: '/',
+  };
   const attempts = new Map<string, { end: number; count: number }>();
-  function limit(ip: string, action: string) {
+  function limit(ip: string, action: string, maximum = 20) {
     const key = action + ':' + ip;
     const time = now();
     let bucket = attempts.get(key);
@@ -46,20 +102,31 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       bucket = { end: time + 60000, count: 0 };
       attempts.set(key, bucket);
     }
-    if (++bucket.count > 20) throw new DomainError('RATE_LIMITED', '尝试次数过多，请稍后重试', 429);
+    if (++bucket.count > maximum) throw new DomainError('RATE_LIMITED', '尝试次数过多，请稍后重试', 429);
   }
-  function establish(req: FastifyRequest, reply: FastifyReply, secret: string) {
-    const previous = req.cookies[sessionCookie];
-    if (previous) db.run('DELETE FROM sessions WHERE token_hash=?', digest(previous));
+  function existingCredentials(req: FastifyRequest, role: Session['role'], time: number) {
+    return [sessionCookies[role], legacyCookie].flatMap((name) => {
+      const credential = cookieSession(db, req, name, time);
+      return credential?.session.role === role ? [credential] : [];
+    });
+  }
+  function clearLegacy(reply: FastifyReply, previous: ReturnType<typeof existingCredentials>) {
+    if (previous.some(({ cookieName }) => cookieName === legacyCookie))
+      reply.clearCookie(legacyCookie, cookieOptions);
+  }
+  function establish(
+    reply: FastifyReply,
+    secret: string,
+    previous: ReturnType<typeof existingCredentials>,
+  ) {
+    const issued = resolveSession(db, digest(secret), now());
     hub.invalidateSessions();
-    reply.setCookie(sessionCookie, secret, {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: config.secure,
-      path: '/',
+    reply.setCookie(sessionCookies[issued.role], secret, {
+      ...cookieOptions,
       maxAge: Math.floor(config.sessionTtlMs / 1000),
     });
-    return resolveSession(db, digest(secret), now());
+    clearLegacy(reply, previous);
+    return issued;
   }
   app.addHook('onRequest', async (req, reply) => {
     if (req.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
@@ -76,25 +143,61 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     return { ok: true };
   });
   app.get('/api/session', async (req) => session(req));
+  app.post('/api/register', async (req, reply) => {
+    limit(req.ip, 'register', 5);
+    const time = now();
+    const previous = existingCredentials(req, 'manager', time);
+    const secret = await registerManager(
+      db,
+      req.body,
+      time,
+      config.sessionTtlMs,
+      previous.map(({ hash }) => hash),
+    );
+    return reply.code(201).send(establish(reply, secret, previous));
+  });
   app.post('/api/login', async (req, reply) => {
     limit(req.ip, 'login');
     const { username, password } = readBody(loginSchema, req.body);
-    return establish(req, reply, await login(db, username, password, now(), config.sessionTtlMs));
+    const time = now();
+    const previous = existingCredentials(req, 'manager', time);
+    const secret = await login(
+      db,
+      username,
+      password,
+      time,
+      config.sessionTtlMs,
+      previous.map(({ hash }) => hash),
+    );
+    return establish(reply, secret, previous);
   });
   app.post('/api/join', async (req, reply) => {
     limit(req.ip, 'join');
     const { token } = readBody(joinSchema, req.body);
-    return establish(req, reply, join(db, token, now(), config.sessionTtlMs));
+    const time = now();
+    const previous = existingCredentials(req, 'station', time);
+    const secret = join(
+      db,
+      token,
+      time,
+      config.sessionTtlMs,
+      previous.map(({ hash }) => hash),
+    );
+    return establish(reply, secret, previous);
   });
   app.post('/api/logout', async (req, reply) => {
-    db.run('DELETE FROM sessions WHERE token_hash=?', sessionHash(req));
+    const time = now();
+    const { session } = requestSession(db, req, time);
+    const previous = existingCredentials(req, session.role, time);
+    db.write(() =>
+      revokeSessions(
+        db,
+        previous.map(({ hash }) => hash),
+      ),
+    );
     hub.invalidateSessions();
-    reply.clearCookie(sessionCookie, {
-      path: '/',
-      secure: config.secure,
-      httpOnly: true,
-      sameSite: 'strict',
-    });
+    reply.clearCookie(sessionCookies[session.role], cookieOptions);
+    clearLegacy(reply, previous);
     return reply.code(204).send();
   });
   app.get('/api/activities', async (req) => listActivities(db, session(req)));
@@ -149,6 +252,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       const cursor = req.query.beforeSeq === undefined ? undefined : Number(req.query.beforeSeq);
       if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 1))
         throw new DomainError('INVALID_INPUT', '记录游标无效');
+      requireActivity(db, member, req.params.id);
       hub.expire(req.params.id);
       return listEvents(db, req.params.id, member, cursor);
     },

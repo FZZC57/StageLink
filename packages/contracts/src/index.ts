@@ -5,7 +5,8 @@ const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const name = z.string().trim().min(1).max(80);
 const description = z.string().trim().max(400);
 export const readinessSchema = z.enum(['NOT_READY', 'READY', 'ISSUE']);
-export const taskStateSchema = z.enum(['PENDING', 'ACKNOWLEDGED', 'COMPLETED', 'EXPIRED']);
+export const taskStateSchema = z.enum(['PENDING', 'ACKNOWLEDGED', 'BLOCKED', 'COMPLETED', 'EXPIRED']);
+export const maxPublishStations = 50;
 
 export const activityInputSchema = z
   .object({
@@ -17,6 +18,9 @@ export const activityInputSchema = z
   })
   .strict();
 export const stationInputSchema = z.object({ name, description: description.default('') }).strict();
+export const registerSchema = z
+  .object({ username: name, password: z.string().min(10).max(200) })
+  .strict();
 export const loginSchema = z
   .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
   .strict();
@@ -35,6 +39,7 @@ export const taskSchema = z.object({
   text: z.string(),
   ackDeadline: timestamp.nullable(),
   state: taskStateSchema,
+  issueNote: z.string().default(''),
   createdAt: timestamp,
   acknowledgedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
@@ -42,22 +47,29 @@ export const taskSchema = z.object({
 export const sessionSchema = z.object({
   actorId: id,
   role: z.enum(['manager', 'station']),
+  username: z.string().optional(),
   activityId: id.nullable(),
   stationId: id.nullable(),
 });
 
 const envelope = z.object({ protocolVersion: z.literal(1), requestId: id, activityId: id });
 const commandTarget = z.object({ commandId: id }).strict();
+const instruction = z.object({
+  text: z.string().trim().min(1).max(1000),
+  ackDeadline: timestamp.nullable().optional(),
+});
+const targetIds = z
+  .array(id)
+  .min(1)
+  .max(maxPublishStations)
+  .refine((ids) => new Set(ids).size === ids.length);
 const publish = envelope
   .extend({
     type: z.literal('publish'),
-    payload: z
-      .object({
-        stationId: id,
-        text: z.string().trim().min(1).max(1000),
-        ackDeadline: timestamp.nullable().optional(),
-      })
-      .strict(),
+    payload: z.union([
+      instruction.extend({ stationId: id }).strict(),
+      instruction.extend({ stationIds: targetIds }).strict(),
+    ]),
   })
   .strict();
 const ready = envelope
@@ -73,8 +85,22 @@ const ready = envelope
   .strict();
 const ack = envelope.extend({ type: z.literal('ack'), payload: commandTarget }).strict();
 const complete = envelope.extend({ type: z.literal('complete'), payload: commandTarget }).strict();
+const reportIssue = envelope
+  .extend({
+    type: z.literal('reportIssue'),
+    payload: commandTarget.extend({ note: z.string().trim().min(1).max(300) }),
+  })
+  .strict();
+const resume = envelope.extend({ type: z.literal('resume'), payload: commandTarget }).strict();
 
-export const operationSchema = z.discriminatedUnion('type', [publish, ready, ack, complete]);
+export const operationSchema = z.discriminatedUnion('type', [
+  publish,
+  ready,
+  ack,
+  complete,
+  reportIssue,
+  resume,
+]);
 export const clientMessageSchema = z.union([
   operationSchema,
   z.object({ type: z.literal('sync') }).strict(),

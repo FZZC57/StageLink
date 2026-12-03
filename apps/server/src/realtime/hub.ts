@@ -105,11 +105,10 @@ export class Hub {
     }
   }
 
-  private connect(socket: WebSocket, hash: string, activityId: string) {
+  private connect(socket: WebSocket, credentials: Pick<Peer, 'hash' | 'session'>, activityId: string) {
     const peer: Peer = {
       socket,
-      hash,
-      session: resolveSession(this.db, hash, this.now()),
+      ...credentials,
       activityId,
       lastPong: Date.now(),
     };
@@ -171,20 +170,21 @@ export class Hub {
     if (peer.session.stationId) this.presence(peer);
   }
 
-  install(app: FastifyInstance, getHash: (req: FastifyRequest) => string) {
+  install(app: FastifyInstance, credentials: (req: FastifyRequest) => Pick<Peer, 'hash' | 'session'>) {
     app.get<{ Querystring: { activityId?: string } }>(
       '/ws',
       {
         websocket: true,
         preValidation: async (req) => {
           if (!this.config.allowedOrigins.includes(req.headers.origin ?? '')) throw forbidden();
-          const session = resolveSession(this.db, getHash(req), this.now());
+          const { session } = credentials(req);
           requireActivity(this.db, session, req.query.activityId ?? '');
         },
       },
       (socket, req) => {
         try {
-          this.connect(socket, getHash(req), req.query.activityId!);
+          const { hash, session } = credentials(req);
+          this.connect(socket, { hash, session }, req.query.activityId!);
         } catch {
           socket.close(1008, 'session expired');
         }

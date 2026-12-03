@@ -2,7 +2,7 @@ import { clientMessageSchema, resultSchema, serverMessageSchema } from '@stageli
 import type { Operation, OperationResult, Session, Snapshot } from '@stagelink/contracts';
 import { api, ApiError } from '../api';
 
-type Phase = 'connecting' | 'syncing' | 'live' | 'offline' | 'unauthorized';
+type Phase = 'connecting' | 'syncing' | 'live' | 'offline' | 'unauthorized' | 'forbidden';
 type ActionInput = Operation extends infer O
   ? O extends Operation
     ? Pick<O, 'type' | 'payload'>
@@ -24,6 +24,7 @@ export const phaseLabel: Record<Phase, string> = {
   live: '已连接',
   offline: '连接中断 · 状态可能过时',
   unauthorized: '会话已失效',
+  forbidden: '无法访问此活动',
 };
 
 function requestId() {
@@ -34,6 +35,18 @@ function requestId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join(
     '-',
   );
+}
+
+function actionLabel(operation: Operation) {
+  if (operation.type === 'publish') return '发布「' + operation.payload.text + '」';
+  const labels = {
+    ready: '上报准备状态',
+    ack: '确认收到指令',
+    complete: '报告完成',
+    reportIssue: '报告困难',
+    resume: '恢复执行',
+  };
+  return labels[operation.type];
 }
 
 export class RoomConnection {
@@ -55,11 +68,12 @@ export class RoomConnection {
   private active = false;
   private checking = false;
   private checked = false;
+  private probingAccess = false;
   private readonly storageKey: string;
 
   constructor(
     private readonly activityId: string,
-    session: Session,
+    private readonly session: Session,
   ) {
     this.storageKey = ['stagelink', 'unverified', session.actorId, activityId].join(':');
     try {
@@ -114,7 +128,12 @@ export class RoomConnection {
   };
 
   resume = () => {
-    if (!this.active || this.socket?.readyState === WebSocket.CONNECTING) return;
+    if (
+      !this.active ||
+      this.state.phase === 'forbidden' ||
+      this.socket?.readyState === WebSocket.CONNECTING
+    )
+      return;
     // 唤醒时旧连接可能积压休眠前的快照。换一条连接后，只采纳新订阅的数据。
     const stale = this.socket;
     this.socket = null;
@@ -132,6 +151,29 @@ export class RoomConnection {
     }, 10000);
   }
 
+  private async checkAccessAfterHandshakeFailure() {
+    // 浏览器只暴露握手失败，HTTP 接口可区分会话失效、无权进入和临时断网。
+    if (this.probingAccess) return;
+    this.probingAccess = true;
+    try {
+      await api(
+        '/activities/' + encodeURIComponent(this.activityId) + '/snapshot',
+        undefined,
+        this.session.role,
+      );
+    } catch (cause) {
+      if (!this.active || !(cause instanceof ApiError) || this.state.phase === 'live') return;
+      if (cause.status !== 401 && cause.status !== 403) return;
+      window.clearTimeout(this.retryTimer);
+      const socket = this.socket;
+      this.socket = null;
+      socket?.close();
+      this.update({ phase: cause.status === 401 ? 'unauthorized' : 'forbidden', snapshot: null });
+    } finally {
+      this.probingAccess = false;
+    }
+  }
+
   private connect() {
     window.clearTimeout(this.retryTimer);
     if (!this.active) return;
@@ -139,10 +181,13 @@ export class RoomConnection {
     const url = new URL('/ws', window.location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('activityId', this.activityId);
+    url.searchParams.set('role', this.session.role);
     const socket = new WebSocket(url);
+    let opened = false;
     this.socket = socket;
     this.awaitSnapshot(socket);
     socket.onopen = () => {
+      opened = true;
       if (this.socket === socket) this.update({ phase: 'syncing' });
     };
     socket.onmessage = ({ data }) => {
@@ -184,6 +229,7 @@ export class RoomConnection {
       if (!unauthorized) {
         const backoff = Math.min(15000, 500 * 2 ** this.retries++);
         this.retryTimer = window.setTimeout(() => this.connect(), backoff * (0.8 + Math.random() * 0.4));
+        if (!opened) void this.checkAccessAfterHandshakeFailure();
       }
     };
   }
@@ -230,16 +276,13 @@ export class RoomConnection {
   };
 
   private markUnknown() {
+    if (!this.pending) return;
     this.checked = false;
-    const label =
-      this.pending?.type === 'publish'
-        ? '发布「' + this.pending.payload.text + '」'
-        : this.pending?.type === 'ready'
-          ? '上报准备状态'
-          : this.pending?.type === 'ack'
-            ? '确认收到指令'
-            : '报告完成';
-    this.update({ action: 'unknown', feedback: label + '的结果待核实。', failed: true });
+    this.update({
+      action: 'unknown',
+      feedback: actionLabel(this.pending) + '的结果待核实。',
+      failed: true,
+    });
     if (this.state.phase === 'live') void this.verifyResult();
   }
 
@@ -265,13 +308,14 @@ export class RoomConnection {
     try {
       const response = await api<unknown>(
         '/activities/' + this.activityId + '/requests/' + operation.requestId,
+        undefined,
+        this.session.role,
       );
       const result = resultSchema.parse(response);
       if (this.active && result.requestId === operation.requestId) this.resolve(result);
     } catch (error) {
       if (this.active && this.pending === operation && this.state.action === 'unknown') {
-        const name =
-          operation.type === 'publish' ? '发布「' + operation.payload.text + '」' : '上次操作';
+        const name = actionLabel(operation);
         const status =
           error instanceof ApiError && error.status === 404
             ? '暂未查到提交记录。请查看当前状态，再决定是否用原请求重试。'

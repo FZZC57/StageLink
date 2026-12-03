@@ -8,6 +8,7 @@ export const readinessLabel: Record<Station['readiness'], string> = {
 export const taskLabel: Record<Task['state'], string> = {
   PENDING: '待确认',
   ACKNOWLEDGED: '已确认',
+  BLOCKED: '执行受阻',
   COMPLETED: '已完成',
   EXPIRED: '已过期',
 };

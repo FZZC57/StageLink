@@ -43,4 +43,19 @@ export const migrations = [
     fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(activity_id, actor, request_id)
   );
   CREATE TABLE seeds (name TEXT PRIMARY KEY);`,
+  `CREATE TABLE command_targets_v2 (
+    activity_id TEXT NOT NULL, command_id TEXT NOT NULL, station_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('PENDING','ACKNOWLEDGED','BLOCKED','COMPLETED','EXPIRED')),
+    acknowledged_at INTEGER, completed_at INTEGER,
+    issue_note TEXT NOT NULL DEFAULT '',
+    CHECK ((status='BLOCKED') = (issue_note<>'')),
+    PRIMARY KEY(command_id, station_id),
+    FOREIGN KEY(activity_id, command_id) REFERENCES commands(activity_id, id),
+    FOREIGN KEY(activity_id, station_id) REFERENCES stations(activity_id, id)
+  );
+  INSERT INTO command_targets_v2(activity_id,command_id,station_id,status,acknowledged_at,completed_at)
+    SELECT activity_id,command_id,station_id,status,acknowledged_at,completed_at FROM command_targets;
+  DROP TABLE command_targets;
+  ALTER TABLE command_targets_v2 RENAME TO command_targets;
+  CREATE INDEX targets_by_station ON command_targets(activity_id, station_id);`,
 ];

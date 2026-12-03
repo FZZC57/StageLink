@@ -1,6 +1,6 @@
 # 现场消息协议 v1
 
-浏览器在已有会话的情况下升级 `/ws?activityId=<活动ID>`。服务端在升级阶段检查 Cookie、Origin 和该身份对活动的访问权，写操作再次检查。每条业务消息为一个 UTF-8 JSON 文本帧，限 8192 字节。定义与两端运行时校验见 [contracts](../packages/contracts/src/index.ts)。
+浏览器在已有会话的情况下升级 `/ws?activityId=<活动ID>&role=manager` 或用 `role=station` 连接岗位工作台。服务端在升级阶段检查所选角色的 Cookie、Origin 和该身份对活动的访问权，写操作再次检查。每条业务消息为一个 UTF-8 JSON 文本帧，限 8192 字节。定义与两端运行时校验见 [contracts](../packages/contracts/src/index.ts)。
 
 ```json
 {"protocolVersion":1,"type":"publish","requestId":"b2c114a0-9f31-43b3-95ab-f64036822c98","activityId":"activity-a","payload":{"stationId":"station-1","text":"请核对签到名单","ackDeadline":null}}
@@ -8,9 +8,11 @@
 
 | 客户端 type | payload | 操作人、结果 |
 | --- | --- | --- |
-| publish | stationId、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建指令及目标，返回 commandId |
+| publish | `stationId` 或 `stationIds` 二选一，另传 text 和可选 ackDeadline（Unix 毫秒） | 负责人原子创建一条指令及各岗的目标行，返回共享的 commandId |
 | ready | readiness，可选 note | 本岗位；NOT_READY / READY / ISSUE，问题说明随 ISSUE 保存 |
 | ack | commandId | 本岗位人工确认 |
+| reportIssue | commandId、note（去除首尾空白后 1–300 字符） | 已确认的岗位说明困难，自己的目标转为 BLOCKED |
+| resume | commandId | 本岗位解决困难后恢复为 ACKNOWLEDGED |
 | complete | commandId | 已确认的本岗位人工报告完成 |
 | sync | 整帧为 `{"type":"sync"}` | 请求本身份的全量视图 |
 
@@ -19,6 +21,10 @@
 | snapshot | snapshot 中含 activity、stations、tasks、events、online、throughSeq | 接收当前连接的合法快照后替换视图，开放操作 |
 | event | event 中含 eventId、type、activityId、seq、serverTime、payload | 提示已提交的业务变化，服务端紧接着发送可见范围内的快照 |
 | result | requestId、ok，可选 commandId 或 code、message | 结束相应操作的等待。失败示例包括 EXPIRED、INVALID_STATE 和 IDEMPOTENCY_CONFLICT |
+
+群发的 payload 示例为 `{"stationIds":["station-1","station-2"],"text":"请核对本岗物资"}`。数组接受 1–50 个不同岗位，全部须属于该活动。服务端为每岗写一条定向发布事件。总控的任务快照中，同一 commandId 可有多行，各行由 stationId 区分。岗位只会看到自己的行与事件。使用相同 requestId 重试时，收件岗位的排列顺序不影响幂等结果，单元素数组也能核实原先以 stationId 提交的请求。
+
+困难上报和恢复分别产生 `command.issueReported` 与 `command.resumed` 事件。目标行在 BLOCKED 状态保留 `issueNote`。恢复执行时清空当前说明，原说明留在执行记录，首次确认时间保持不变。处于 BLOCKED 的岗位应先恢复，再提交完成回执。其他收件岗位独立处理各自的目标。
 
 ```json
 {"type":"event","event":{"eventId":"event-7","type":"command.acknowledged","activityId":"activity-a","seq":7,"serverTime":1796200000000,"payload":{"stationId":"station-1","commandId":"command-1","summary":"入口签到 确认收到 · 请核对签到名单"}}}

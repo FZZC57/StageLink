@@ -95,6 +95,103 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     expect((await restored.submit(restored.message('ack', { commandId: late }))).ok).toBe(false);
   });
 
+  it('虚构讲座群发只创建一条指令；换序重试复用指令，各岗的接单期限独立处理', async () => {
+    const { owner, worker, activity, station } = await room();
+    const second = await service.station(activity.id, '会场');
+    const other = await service.station(activity.id, '引导');
+    const hall = await open(activity.id, await second.join());
+    const guide = await open(activity.id, await other.join());
+    const deadline = service.now() + 1000;
+    const payload = { stationIds: [station.id, second.id], text: '核对各岗物资', ackDeadline: deadline };
+    const publish = owner.message('publish', payload);
+    const first = await owner.submit(publish);
+    expect(first).toMatchObject({ ok: true, commandId: expect.any(String) });
+    expect(
+      await owner.submit({ ...publish, payload: { ...payload, stationIds: [second.id, station.id] } }),
+    ).toEqual(first);
+    expect(
+      await owner.submit({ ...publish, payload: { ...payload, stationIds: [other.id] } }),
+    ).toMatchObject({ ok: false, code: 'IDEMPOTENCY_CONFLICT' });
+    const target = { commandId: first.commandId };
+    const dispatched = await owner.snapshot();
+    expect(dispatched.tasks.map((t) => [t.id, t.stationId]).sort()).toEqual(
+      [
+        [first.commandId, station.id],
+        [first.commandId, second.id],
+      ].sort(),
+    );
+    expect(dispatched.events.filter((e) => e.type === 'command.published')).toHaveLength(2);
+    expect((await guide.snapshot()).tasks).toHaveLength(0);
+    expect(JSON.stringify(guide.frames)).not.toContain(first.commandId);
+    expect((await guide.submit(guide.message('ack', target))).ok).toBe(false);
+    expect((await worker.submit(worker.message('ack', target))).ok).toBe(true);
+    service.at(deadline);
+    expect(await hall.submit(hall.message('ack', target))).toMatchObject({ ok: false, code: 'EXPIRED' });
+    expect((await worker.submit(worker.message('complete', target))).ok).toBe(true);
+    expect((await worker.snapshot()).tasks).toMatchObject([
+      { id: first.commandId, stationId: station.id, state: 'COMPLETED' },
+    ]);
+    expect((await hall.snapshot()).tasks).toMatchObject([
+      { id: first.commandId, stationId: second.id, state: 'EXPIRED' },
+    ]);
+  });
+
+  it('虚构现场岗位可求助、重试及恢复，中途故障不影响另一岗位的进度', async () => {
+    const { owner, worker, activity, station } = await room();
+    const other = await service.station(activity.id, '器材');
+    const colleague = await open(activity.id, await other.join());
+    const publication = await owner.submit(
+      owner.message('publish', {
+        stationIds: [station.id, other.id],
+        text: '清点签到物资',
+      }),
+    );
+    expect(publication.ok).toBe(true);
+    const target = { commandId: publication.commandId };
+    const note = '签到表缺一份';
+    const problem = { ...target, note };
+    expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(false);
+    expect((await worker.submit(worker.message('ack', target))).ok).toBe(true);
+    const report = worker.message('reportIssue', problem);
+    expect((await worker.submit(report)).ok).toBe(true);
+    expect((await worker.submit(report)).ok).toBe(true);
+    expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(true);
+    expect((await worker.submit(worker.message('complete', target))).ok).toBe(false);
+    expect((await owner.submit(owner.message('resume', target))).ok).toBe(false);
+    const blocked = await owner.snapshot();
+    expect(blocked.tasks.find((t) => t.stationId === station.id)).toMatchObject({
+      state: 'BLOCKED',
+      issueNote: note,
+    });
+    expect(blocked.tasks.find((t) => t.stationId === other.id)).toMatchObject({
+      state: 'PENDING',
+      issueNote: '',
+    });
+    expect((await colleague.submit(colleague.message('ack', target))).ok).toBe(true);
+    expect((await colleague.submit(colleague.message('complete', target))).ok).toBe(true);
+    await colleague.snapshot();
+    expect(JSON.stringify(colleague.frames)).not.toContain(note);
+    const resume = worker.message('resume', target);
+    expect((await worker.submit(resume)).ok).toBe(true);
+    expect((await worker.submit(resume)).ok).toBe(true);
+    expect((await worker.snapshot()).tasks).toMatchObject([{ state: 'ACKNOWLEDGED', issueNote: '' }]);
+    expect((await worker.submit(worker.message('complete', target))).ok).toBe(true);
+    expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(false);
+    const finished = await owner.snapshot();
+    expect(finished.tasks.map((t) => t.state)).toEqual(['COMPLETED', 'COMPLETED']);
+    const transitions = finished.events.filter(
+      (e) => e.payload.commandId === target.commandId && e.payload.stationId === station.id,
+    );
+    expect(transitions.map((e) => e.type).reverse()).toEqual([
+      'command.published',
+      'command.acknowledged',
+      'command.issueReported',
+      'command.resumed',
+      'command.completed',
+    ]);
+    expect(transitions.find((e) => e.type === 'command.issueReported')?.payload.summary).toContain(note);
+  });
+
   it('提交后回复丢失，关闭并重新打开数据库后按原编号可取回结果', async () => {
     const { activity, owner, worker, station, cookie } = await room();
     const publish = owner.message('publish', { stationId: station.id, text: '确认席位' });
@@ -176,6 +273,82 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
       .slice(since)
       .flatMap((f) => (f.snapshot ? [f.snapshot.throughSeq] : []));
     expect(watermarks).toEqual([...watermarks].sort((a, b) => a - b));
+  });
+
+  it('新注册负责人只能管理自己的虚构活动，原负责人和同浏览器的岗位仍可工作', async () => {
+    const { activity, station, cookie, worker, owner } = await room();
+    const managerSession = '/api/session?role=manager';
+    const oldManager = await service.json<{ actorId: string }>(managerSession, undefined, service.owner);
+    const sameBrowser = service.owner + '; ' + cookie;
+    const newAccount = { username: '虚构比赛负责人', password: service.password + '2' };
+    const duplicate = await service.http(
+      '/api/register',
+      { ...newAccount, username: service.username },
+      sameBrowser,
+    );
+    expect(duplicate.status).toBe(409);
+    expect(await service.json(managerSession, undefined, sameBrowser)).toMatchObject(oldManager);
+
+    const closed = new Promise<number>((resolve) => owner.socket.once('close', resolve));
+    const registered = await service.http('/api/register', newAccount, sameBrowser);
+    expect(registered.status).toBe(201);
+    const secondManager = registered.headers.get('set-cookie')!.split(';')[0];
+    const currentBrowser = secondManager + '; ' + cookie;
+    const current = await service.json<{ actorId: string }>(managerSession, undefined, currentBrowser);
+    expect(current).toMatchObject({ role: 'manager', username: newAccount.username });
+    expect(current.actorId).not.toBe(oldManager.actorId);
+    expect(await closed).toBe(1008);
+    expect((await service.http(managerSession, undefined, service.owner)).status).toBe(401);
+    expect(await service.json('/api/session?role=station', undefined, currentBrowser)).toMatchObject({
+      role: 'station',
+      stationId: station.id,
+      activityId: activity.id,
+    });
+    expect((await worker.submit(worker.message('ready', { readiness: 'READY' }))).ok).toBe(true);
+
+    const login = await service.http('/api/login', {
+      username: service.username,
+      password: service.password,
+    });
+    expect(login.status).toBe(200);
+    const originalManager = login.headers.get('set-cookie')!.split(';')[0];
+    const activities = '/api/activities?role=manager';
+    expect(await service.json(activities, undefined, currentBrowser)).toEqual([]);
+    const race = await service.json<{ id: string }>(activities, { name: '虚构校园赛' }, currentBrowser);
+    expect(await service.json(activities, undefined, currentBrowser)).toMatchObject([{ id: race.id }]);
+    expect(await service.json(activities, undefined, originalManager)).toMatchObject([
+      { id: activity.id },
+    ]);
+    const oldPath = '/api/activities/' + activity.id;
+    const newPath = '/api/activities/' + race.id;
+    expect((await service.http(oldPath + '/snapshot', undefined, secondManager)).status).toBe(403);
+    expect((await service.http(oldPath + '/stations', { name: '虚构岗位' }, secondManager)).status).toBe(
+      403,
+    );
+    expect(
+      (await service.http(oldPath + '/stations/' + station.id + '/invite', {}, secondManager)).status,
+    ).toBe(403);
+    expect((await service.http(newPath + '/records', undefined, originalManager)).status).toBe(403);
+    await expectDeniedUpgrade(service, activity.id, secondManager, service.origin);
+    await expectDeniedUpgrade(service, race.id, originalManager, service.origin);
+
+    const start = await service.json<{ id: string }>(
+      newPath + '/stations',
+      { name: '虚构检录岗' },
+      secondManager,
+    );
+    const raceOwner = await open(race.id, secondManager);
+    expect(
+      (
+        await raceOwner.submit(
+          raceOwner.message('publish', { stationId: start.id, text: '核对检录名单' }),
+        )
+      ).ok,
+    ).toBe(true);
+    const originalOwner = await open(activity.id, originalManager);
+    const originalView = await originalOwner.snapshot();
+    expect(originalView.stations).toMatchObject([{ id: station.id, readiness: 'READY' }]);
+    expect(originalView.tasks).toHaveLength(0);
   });
 
   it('讲座与迎新可独立配置，HTTP、升级握手和岗位消息都检查边界', async () => {

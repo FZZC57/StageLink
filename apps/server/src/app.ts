@@ -8,7 +8,7 @@ import { readConfig, type Config } from './config.js';
 import { Store } from './persistence/store.js';
 import { DomainError } from './domain/errors.js';
 import { Hub } from './realtime/hub.js';
-import { registerHttp, sessionHash } from './modules/http.js';
+import { registerHttp, requestSession } from './modules/http.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -37,7 +37,7 @@ export async function createApp(options: { config?: Partial<Config>; now?: () =>
     await app.register(websocket, { options: { maxPayload: 8192 } });
     const hub = new Hub(db, config, now);
     registerHttp(app, hub, config, now);
-    hub.install(app, sessionHash);
+    hub.install(app, (req) => requestSession(db, req, now()));
     if (existsSync(join(config.webRoot, 'index.html'))) {
       await app.register(serveStatic, { root: config.webRoot });
       app.setNotFoundHandler((req, reply) => {

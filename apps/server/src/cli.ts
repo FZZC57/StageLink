@@ -4,14 +4,25 @@ import { initializeOwner } from './modules/auth.js';
 import { createActivity, createStation } from './modules/activities.js';
 import type { Session } from '@stagelink/contracts';
 
-function seed(db: Store) {
+function seed(db: Store, username?: string) {
   db.write(() => {
     if (db.one("SELECT name FROM seeds WHERE name='campus-v1'")) {
       console.info('示例已载入');
       return;
     }
-    const user = db.one<{ id: string }>('SELECT id FROM users LIMIT 1');
-    if (!user) throw new Error('请先运行 npm run db:init 初始化负责人');
+    const users = username
+      ? db.all<{ id: string; username: string }>(
+          'SELECT id,username FROM users WHERE username=?',
+          username,
+        )
+      : db.all<{ id: string; username: string }>('SELECT id,username FROM users LIMIT 2');
+    if (users.length > 1)
+      throw new Error('数据库中有多个负责人，请用 ADMIN_USERNAME 指定示例活动的归属');
+    const [user] = users;
+    if (!user)
+      throw new Error(
+        username ? 'ADMIN_USERNAME 指定的负责人不存在' : '请先注册负责人或运行 npm run db:init',
+      );
     const owner: Session = { role: 'manager', actorId: user.id, stationId: null, activityId: null };
     const examples = [
       { name: '校园讲座', kind: '讲座', location: '报告厅', stations: ['入口签到', '会场协调'] },
@@ -33,7 +44,7 @@ function seed(db: Store) {
       for (const name of example.stations) createStation(db, owner, activity.id, name, '', Date.now());
     }
     db.run("INSERT INTO seeds VALUES('campus-v1')");
-    console.info('已载入校园讲座、迎新活动及各自岗位');
+    console.info('已为负责人「' + user.username + '」载入校园讲座、迎新活动及各自岗位');
   });
 }
 
@@ -48,7 +59,7 @@ try {
       console.info('负责人账户已初始化');
       break;
     case 'seed':
-      seed(db);
+      seed(db, process.env.ADMIN_USERNAME?.trim());
       break;
     default:
       throw new Error('请选择 migrate、init-owner 或 seed');

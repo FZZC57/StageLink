@@ -5,26 +5,35 @@ import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 
 export function Access({
-  joining,
+  mode,
   token,
+  managerSearch = '',
   onSession,
 }: {
-  joining: boolean;
-  token: string;
+  mode: 'station' | 'login' | 'register';
+  token: string | null;
+  managerSearch?: string;
   onSession: (session: Session) => void;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const joining = mode === 'station';
+  const registering = mode === 'register';
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    const username = String(data.get('username') ?? '').trim();
+    if (!joining && !username) {
+      setError('请输入用户名。');
+      return;
+    }
     setPending(true);
     setError('');
     try {
       const session = joining
-        ? await api<Session>('/join', { token })
-        : await api<Session>('/login', {
-            username: data.get('username'),
+        ? await api<Session>('/join', { token }, 'station')
+        : await api<Session>(registering ? '/register' : '/login', {
+            username,
             password: data.get('password'),
           });
       onSession(session);
@@ -63,41 +72,80 @@ export function Access({
         </div>
       </section>
       <section className="access-form">
-        <h2>{joining ? '加入执行岗位' : '负责人登录'}</h2>
+        <h2>{joining ? '加入执行岗位' : registering ? '注册负责人账号' : '负责人登录'}</h2>
         <p className="muted">
-          {joining ? '加入后可报告准备状态、接收指令并提交回执。' : '使用本地负责人账号进入活动工作台。'}
+          {joining
+            ? '加入后可报告准备状态、接收指令并提交回执。'
+            : registering
+              ? '注册后即可创建活动、设置岗位并邀请组员。'
+              : '使用负责人账号进入自己的活动工作台。'}
         </p>
-        <form onSubmit={submit}>
-          {!joining && (
-            <>
-              <label>
-                用户名
-                <input name="username" required autoComplete="username" maxLength={100} />
-              </label>
-              <label>
-                密码
-                <input
-                  name="password"
-                  type="password"
-                  required
-                  maxLength={256}
-                  autoComplete="current-password"
-                />
-              </label>
-            </>
-          )}
-          {joining && !token && (
-            <p role="alert" className="feedback error">
-              链接缺少邀请凭据，请向负责人索取完整链接。
-            </p>
-          )}
-          <button className="primary wide" disabled={pending || (joining && !token)}>
-            {pending ? '正在提交…' : joining ? '加入岗位' : '登录工作台'}
-          </button>
-          <FormFeedback error message={error} />
-        </form>
+        {joining && token === null ? (
+          <p>请打开负责人提供的邀请链接，或扫描岗位二维码。</p>
+        ) : (
+          <form onSubmit={submit} method="post">
+            {!joining && (
+              <>
+                <div>
+                  <label htmlFor="access-username">用户名</label>
+                  <input
+                    id="access-username"
+                    name="username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    maxLength={registering ? 80 : 100}
+                    aria-describedby={registering ? 'username-hint' : undefined}
+                  />
+                  {registering && <small id="username-hint">用户名长度为 1–80 个字符。</small>}
+                </div>
+                <div>
+                  <label htmlFor="access-password">密码</label>
+                  <input
+                    id="access-password"
+                    name="password"
+                    type="password"
+                    required
+                    minLength={registering ? 10 : undefined}
+                    maxLength={registering ? 200 : 256}
+                    autoComplete={registering ? 'new-password' : 'current-password'}
+                    aria-describedby={registering ? 'password-hint' : undefined}
+                  />
+                  {registering && <small id="password-hint">密码长度为 10–200 个字符。</small>}
+                </div>
+              </>
+            )}
+            {joining && !token && (
+              <p role="alert" className="feedback error">
+                链接缺少邀请凭据，请向负责人索取完整链接。
+              </p>
+            )}
+            <button className="primary wide" disabled={pending || (joining && !token)}>
+              {pending
+                ? '正在提交…'
+                : joining
+                  ? '加入岗位'
+                  : registering
+                    ? '注册并进入工作台'
+                    : '登录工作台'}
+            </button>
+            <FormFeedback error message={error} />
+          </form>
+        )}
+        {!joining && (
+          <p className="access-switch">
+            {registering ? (
+              <a href={'/' + managerSearch}>已有账号？直接登录</a>
+            ) : (
+              <>
+                还没有账号？ <a href={'/register' + managerSearch}>注册负责人账号</a>
+              </>
+            )}
+          </p>
+        )}
         <div className="access-help">
-          {joining ? <a href="/">返回工作台</a> : '岗位人员请打开负责人提供的链接，或扫描岗位二维码。'}
+          {joining ? <a href="/">负责人工作台</a> : <a href="/station">岗位工作台</a>}
         </div>
       </section>
     </main>

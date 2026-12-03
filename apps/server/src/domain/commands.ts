@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BusinessEvent, Operation, Session, Station } from '@stagelink/contracts';
+import type { BusinessEvent, Operation, Session, Station, Task } from '@stagelink/contracts';
 import { recordEvent, requireActivity, requireManager, requireStation } from '../modules/activities.js';
 import type { Store } from '../persistence/store.js';
 import { DomainError, forbidden } from './errors.js';
@@ -49,16 +49,32 @@ function publish(
   now: number,
   events: BusinessEvent[],
 ): Outcome {
-  const { stationId, text, ackDeadline } = op.payload;
-  const station = requireStation(db, op.activityId, stationId);
+  const { text, ackDeadline } = op.payload;
+  const stationIds = 'stationIds' in op.payload ? op.payload.stationIds : [op.payload.stationId];
+  const stations = stationIds.map((stationId) => requireStation(db, op.activityId, stationId));
   if (ackDeadline != null && ackDeadline <= now)
     throw new DomainError('DEADLINE_PASSED', '请设置将来的接单截止时间');
   const id = randomUUID();
   db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
-  db.run("INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)", op.activityId, id, stationId);
-  events.push(
-    recordEvent(db, op.activityId, stationId, 'command.published', station.name + ' · ' + text, now, id),
-  );
+  for (const station of stations) {
+    db.run(
+      "INSERT INTO command_targets(activity_id,command_id,station_id,status) VALUES(?,?,?,'PENDING')",
+      op.activityId,
+      id,
+      station.id,
+    );
+    events.push(
+      recordEvent(
+        db,
+        op.activityId,
+        station.id,
+        'command.published',
+        station.name + ' · ' + text,
+        now,
+        id,
+      ),
+    );
+  }
   return { ok: true, commandId: id };
 }
 
@@ -90,68 +106,82 @@ function reportReadiness(
 
 function recordReceipt(
   db: Store,
-  op: Extract<Operation, { type: 'ack' | 'complete' }>,
+  op: Extract<Operation, { type: 'ack' | 'complete' | 'reportIssue' | 'resume' }>,
   station: Station,
   now: number,
   events: BusinessEvent[],
 ): Outcome {
   const commandId = op.payload.commandId;
-  const target = db.one<{ status: string; ackDeadline: number | null; text: string }>(
-    `SELECT t.status,c.ack_deadline AS ackDeadline,c.content AS text FROM command_targets t JOIN commands c ON c.id=t.command_id
+  const target = db.one<
+    Pick<Task, 'state' | 'issueNote' | 'ackDeadline' | 'text' | 'acknowledgedAt' | 'completedAt'>
+  >(
+    `SELECT t.status AS state,t.issue_note AS issueNote,t.acknowledged_at AS acknowledgedAt,
+     t.completed_at AS completedAt,c.ack_deadline AS ackDeadline,c.content AS text
+     FROM command_targets t JOIN commands c ON c.id=t.command_id
      WHERE t.activity_id=? AND t.command_id=? AND t.station_id=?`,
     op.activityId,
     commandId,
     station.id,
   );
   if (!target) throw forbidden();
-  if (target.status === 'PENDING' && target.ackDeadline !== null && now >= target.ackDeadline) {
+  if (target.state === 'PENDING' && target.ackDeadline !== null && now >= target.ackDeadline) {
     events.push(expire(db, op.activityId, commandId, station.id, now));
-    target.status = 'EXPIRED';
+    target.state = 'EXPIRED';
   }
   // A late first receipt must commit the expiry event together with its negative result.
-  if (target.status === 'EXPIRED')
-    return { ok: false, code: 'EXPIRED', message: '指令已过接单截止时间' };
-  if (op.type === 'ack' && target.status === 'PENDING') {
-    db.run(
-      "UPDATE command_targets SET status='ACKNOWLEDGED',acknowledged_at=? WHERE command_id=? AND station_id=?",
-      now,
-      commandId,
-      station.id,
-    );
-    events.push(
-      recordEvent(
-        db,
-        op.activityId,
-        station.id,
-        'command.acknowledged',
-        station.name + ' 确认收到 · ' + target.text,
-        now,
-        commandId,
-      ),
-    );
+  if (target.state === 'EXPIRED') return { ok: false, code: 'EXPIRED', message: '指令已过接单截止时间' };
+  let eventType: string;
+  let summary: string;
+  switch (op.type) {
+    case 'ack':
+      if (target.state !== 'PENDING') return { ok: true, commandId };
+      target.state = 'ACKNOWLEDGED';
+      target.acknowledgedAt = now;
+      eventType = 'command.acknowledged';
+      summary = '确认收到 · ' + target.text;
+      break;
+    case 'reportIssue':
+      if (target.state === 'BLOCKED' && target.issueNote === op.payload.note)
+        return { ok: true, commandId };
+      if (target.state !== 'ACKNOWLEDGED')
+        throw new DomainError('INVALID_STATE', '只有已确认且正在执行的指令可以上报困难', 409);
+      target.state = 'BLOCKED';
+      target.issueNote = op.payload.note;
+      eventType = 'command.issueReported';
+      summary = '执行受阻 · ' + target.text + ' · ' + target.issueNote;
+      break;
+    case 'resume':
+      if (target.state !== 'BLOCKED')
+        throw new DomainError('INVALID_STATE', '只有执行受阻的指令可以恢复', 409);
+      target.state = 'ACKNOWLEDGED';
+      target.issueNote = '';
+      eventType = 'command.resumed';
+      summary = '恢复执行 · ' + target.text;
+      break;
+    case 'complete':
+      if (target.state === 'COMPLETED') return { ok: true, commandId };
+      if (target.state === 'PENDING')
+        throw new DomainError('INVALID_STATE', '请先人工确认收到指令', 409);
+      if (target.state === 'BLOCKED')
+        throw new DomainError('INVALID_STATE', '请先解决困难并恢复执行', 409);
+      target.state = 'COMPLETED';
+      target.completedAt = now;
+      eventType = 'command.completed';
+      summary = '报告完成 · ' + target.text;
+      break;
   }
-  if (op.type === 'complete') {
-    if (target.status === 'PENDING') throw new DomainError('INVALID_STATE', '请先人工确认收到指令', 409);
-    if (target.status === 'ACKNOWLEDGED') {
-      db.run(
-        "UPDATE command_targets SET status='COMPLETED',completed_at=? WHERE command_id=? AND station_id=?",
-        now,
-        commandId,
-        station.id,
-      );
-      events.push(
-        recordEvent(
-          db,
-          op.activityId,
-          station.id,
-          'command.completed',
-          station.name + ' 报告完成 · ' + target.text,
-          now,
-          commandId,
-        ),
-      );
-    }
-  }
+  db.run(
+    'UPDATE command_targets SET status=?,issue_note=?,acknowledged_at=?,completed_at=? WHERE command_id=? AND station_id=?',
+    target.state,
+    target.issueNote,
+    target.acknowledgedAt,
+    target.completedAt,
+    commandId,
+    station.id,
+  );
+  events.push(
+    recordEvent(db, op.activityId, station.id, eventType, station.name + ' ' + summary, now, commandId),
+  );
   return { ok: true, commandId };
 }
 
@@ -177,6 +207,21 @@ function operationKey(activityId: string, session: Session, requestId: string) {
   return [activityId, session.role + '/' + session.actorId, requestId];
 }
 
+function operationFingerprint(op: Operation) {
+  let payload: object = op.payload;
+  if (op.type === 'publish' && 'stationIds' in op.payload) {
+    const { stationIds, ...instruction } = op.payload;
+    // 单岗位沿用 v1 指纹，升级前已提交而尚未收到回复的指令仍可核实。
+    payload =
+      stationIds.length === 1
+        ? { ...instruction, stationId: stationIds[0] }
+        : { ...instruction, stationIds: [...stationIds].sort() };
+  }
+  return createHash('sha256')
+    .update(JSON.stringify([op.type, Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))]))
+    .digest('hex');
+}
+
 export function lookupOutcome(db: Store, activityId: string, session: Session, requestId: string) {
   requireActivity(db, session, activityId);
   const row = db.one<{ result: string }>(
@@ -192,11 +237,7 @@ export function applyOperation(db: Store, op: Operation, session: Session, clock
     requireActivity(db, session, op.activityId);
     const now = clock();
     const params = operationKey(op.activityId, session, op.requestId);
-    const fingerprint = createHash('sha256')
-      .update(
-        JSON.stringify([op.type, Object.entries(op.payload).sort(([a], [b]) => a.localeCompare(b))]),
-      )
-      .digest('hex');
+    const fingerprint = operationFingerprint(op);
     const previous = db.one<{ fingerprint: string; result: string }>(
       'SELECT fingerprint,result FROM requests WHERE activity_id=? AND actor=? AND request_id=?',
       ...params,

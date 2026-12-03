@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from '@stagelink/contracts';
 import { RoomConnection, phaseLabel } from '../realtime/connection';
 import { FormFeedback } from '../components/FormFeedback';
@@ -7,27 +7,36 @@ import { Publish, ReadinessForm, StationsStatus, TaskList } from './Tasks';
 import { Stations } from './Stations';
 import { Records } from './Records';
 
-type View = 'overview' | 'stations' | 'records';
+export type RoomView = 'overview' | 'stations' | 'records';
 
 export function Room({
   session,
   activityId,
   back,
+  checkSession,
+  view,
+  setView,
 }: {
   session: Session;
   activityId: string;
   back: () => void;
+  checkSession: () => Promise<void>;
+  view: RoomView;
+  setView: (view: RoomView) => void;
 }) {
   const connection = useMemo(() => new RoomConnection(activityId, session), [activityId, session]);
   const state = useSyncExternalStore(connection.subscribe, connection.read);
-  const [view, setView] = useState<View>('overview');
   useEffect(() => {
     connection.start();
     return () => connection.stop();
   }, [connection]);
+  useEffect(() => {
+    if (state.phase === 'unauthorized') void checkSession();
+  }, [state.phase, checkSession]);
   const snapshot = state.snapshot;
   const manager = session.role === 'manager';
   const station = snapshot?.stations.find((item) => item.id === session.stationId);
+  const presenceCurrent = state.phase === 'live';
   const blocked = state.phase !== 'live' || state.action !== 'idle';
   return (
     <main className={'workspace ' + (manager ? '' : 'station-workspace')}>
@@ -88,6 +97,12 @@ export function Room({
           当前会话已失效，请退出后重新登录或使用新的岗位链接。
         </p>
       )}
+      {state.phase === 'forbidden' && (
+        <p role="alert" className="feedback error">
+          当前账号无法打开此活动。
+          {manager ? '请返回全部活动，选择自己创建的活动。' : '请向负责人获取本岗位的邀请链接。'}
+        </p>
+      )}
       {state.phase === 'offline' && (
         <button className="secondary" onClick={connection.resume}>
           立即重连
@@ -114,33 +129,40 @@ export function Room({
         )}
       </div>
       {!snapshot ? (
-        <p className="empty">正在等待服务器同步活动数据…</p>
+        state.phase !== 'forbidden' &&
+        state.phase !== 'unauthorized' && <p className="empty">正在等待服务器同步活动数据…</p>
       ) : view === 'records' ? (
-        <Records snapshot={snapshot} />
+        <Records snapshot={snapshot} role={session.role} />
       ) : view === 'stations' && manager ? (
-        <Stations snapshot={snapshot} blocked={blocked} refresh={connection.resume} />
+        <Stations snapshot={snapshot} blocked={blocked} />
       ) : manager ? (
         <>
           <div className="stats">
             <div>
-              <span>终端在线</span>
+              <span>在线岗位</span>
               <strong>
-                {snapshot.online.length}
+                {presenceCurrent ? snapshot.online.length : '—'}
                 <small> / {snapshot.stations.length}</small>
               </strong>
             </div>
             <div>
-              <span>已准备岗位</span>
-              <strong>{snapshot.stations.filter((item) => item.readiness === 'READY').length}</strong>
+              <span>在线且已准备</span>
+              <strong>
+                {presenceCurrent
+                  ? snapshot.stations.filter(
+                      (item) => item.readiness === 'READY' && snapshot.online.includes(item.id),
+                    ).length
+                  : '—'}
+              </strong>
             </div>
             <div>
-              <span>待确认指令</span>
+              <span>待确认回执</span>
               <strong>{snapshot.tasks.filter((task) => task.state === 'PENDING').length}</strong>
             </div>
           </div>
           <div className="columns">
             <div className="stack">
-              <StationsStatus snapshot={snapshot} />
+              <StationsStatus snapshot={snapshot} presenceCurrent={presenceCurrent} />
               <TaskList
                 snapshot={snapshot}
                 stationMode={false}
@@ -153,6 +175,7 @@ export function Room({
               blocked={blocked}
               send={connection.send}
               publishedId={state.publishedId}
+              onAddStation={() => setView('stations')}
             />
           </div>
         </>

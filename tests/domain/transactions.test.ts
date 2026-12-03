@@ -2,10 +2,14 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import Database from 'better-sqlite3';
 import type { Operation, Session } from '@stagelink/contracts';
+import { operationSchema } from '@stagelink/contracts';
 import { Store } from '../../apps/server/src/persistence/store.js';
+import { migrations } from '../../apps/server/src/persistence/schema.js';
 import { applyOperation } from '../../apps/server/src/domain/commands.js';
-import { createActivity, createStation } from '../../apps/server/src/modules/activities.js';
+import { createActivity, createStation, snapshot } from '../../apps/server/src/modules/activities.js';
 
 let directory: string;
 let path: string;
@@ -75,7 +79,7 @@ it('SQLite 拒绝同活动的重名岗位和跨活动的指令目标', () => {
   );
   expect(() =>
     db.run(
-      "INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)",
+      "INSERT INTO command_targets(activity_id,command_id,station_id,status) VALUES(?,?,?,'PENDING')",
       one.id,
       command.result.commandId!,
       other.id,
@@ -83,12 +87,112 @@ it('SQLite 拒绝同活动的重名岗位和跨活动的指令目标', () => {
   ).toThrow(/FOREIGN KEY/);
   expect(() =>
     db.run(
-      "INSERT INTO command_targets VALUES(?,?,?,'PENDING',NULL,NULL)",
+      "INSERT INTO command_targets(activity_id,command_id,station_id,status) VALUES(?,?,?,'PENDING')",
       one.id,
       command.result.commandId!,
       first.id,
     ),
   ).toThrow(/UNIQUE/);
+});
+
+it('群发遇到无效目标时不留下指令、目标或事件，重试仍返回已记录的拒绝', () => {
+  const activity = createActivity(db, owner, { ...activityInput, name: '虚构运动会' }, 10);
+  const { station } = createStation(db, owner, activity.id, '器材', '', 20);
+  const publish: Operation = {
+    type: 'publish',
+    protocolVersion: 1,
+    activityId: activity.id,
+    requestId: 'invalid-targets',
+    payload: { text: '核对物资', stationIds: [station.id, 'unknown-station'] },
+  };
+  const baseline = snapshot(db, activity.id, owner, []);
+  const rejected = applyOperation(db, publish, owner, () => 30);
+  expect(rejected.result.ok).toBe(false);
+  expect(rejected.events).toEqual([]);
+  expect(applyOperation(db, publish, owner, () => 40)).toEqual(rejected);
+  expect(db.one('SELECT count(*) AS n FROM commands')).toEqual({ n: 0 });
+  expect(db.one('SELECT count(*) AS n FROM command_targets')).toEqual({ n: 0 });
+  expect(db.one('SELECT count(*) AS n FROM requests')).toEqual({ n: 1 });
+  expect(snapshot(db, activity.id, owner, [])).toEqual(baseline);
+  for (const stationIds of [
+    [],
+    [station.id, station.id],
+    Array.from({ length: 51 }, (_, i) => 's' + i),
+  ]) {
+    expect(
+      operationSchema.safeParse({ ...publish, payload: { text: '核对物资', stationIds } }).success,
+    ).toBe(false);
+  }
+});
+
+it('旧库升级后保留单岗回执及原请求结果，仍可继续完成', () => {
+  const previousFile = join(directory, 'v1.sqlite');
+  const previous = new Database(previousFile);
+  const result = { ok: true, commandId: 'command' };
+  const fingerprint = createHash('sha256')
+    .update(
+      JSON.stringify([
+        'publish',
+        [
+          ['stationId', 'station'],
+          ['text', '核对签到表'],
+        ],
+      ]),
+    )
+    .digest('hex');
+  try {
+    previous.exec(migrations[0]);
+    previous.pragma('user_version = 1');
+    previous.exec(`
+      INSERT INTO users VALUES('owner','负责人','fixture');
+      INSERT INTO activities VALUES('activity','owner','虚构讲座','','','','',1);
+      INSERT INTO stations VALUES('station','activity','签到','','READY','');
+      INSERT INTO commands VALUES('command','activity','核对签到表',NULL,10);
+      INSERT INTO command_targets VALUES('activity','command','station','ACKNOWLEDGED',15,NULL);
+    `);
+    previous
+      .prepare('INSERT INTO requests VALUES(?,?,?,?,?)')
+      .run('activity', 'manager/owner', 'published-before-upgrade', fingerprint, JSON.stringify(result));
+  } finally {
+    previous.close();
+  }
+  db.close();
+  db = new Store(previousFile);
+  expect(db.connection.pragma('foreign_key_check')).toEqual([]);
+  expect(snapshot(db, 'activity', owner, []).tasks).toMatchObject([
+    { id: 'command', stationId: 'station', state: 'ACKNOWLEDGED', acknowledgedAt: 15 },
+  ]);
+  const legacy: Operation = {
+    protocolVersion: 1,
+    activityId: 'activity',
+    requestId: 'published-before-upgrade',
+    type: 'publish',
+    payload: { stationId: 'station', text: '核对签到表' },
+  };
+  expect(applyOperation(db, legacy, owner, () => 20)).toEqual({ result, events: [] });
+  const member: Session = {
+    role: 'station',
+    actorId: 'station',
+    activityId: 'activity',
+    stationId: 'station',
+  };
+  expect(
+    applyOperation(
+      db,
+      {
+        protocolVersion: 1,
+        activityId: 'activity',
+        requestId: 'complete-after-upgrade',
+        type: 'complete',
+        payload: { commandId: 'command' },
+      },
+      member,
+      () => 25,
+    ).result.ok,
+  ).toBe(true);
+  expect(snapshot(db, 'activity', owner, []).tasks).toMatchObject([
+    { id: 'command', state: 'COMPLETED', acknowledgedAt: 15, completedAt: 25 },
+  ]);
 });
 
 it('重复打开数据库保留已有行，拒绝用旧程序打开未来的迁移版本', () => {

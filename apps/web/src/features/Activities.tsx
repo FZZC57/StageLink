@@ -5,7 +5,7 @@ import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 import { dateTime } from '../components/format';
 
-export function Activities({ enter }: { enter: (id: string) => void }) {
+export function Activities({ enter }: { enter: (id: string, setup?: boolean) => void }) {
   const [activities, setActivities] = useState<Activity[] | null>(null);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
@@ -21,6 +21,10 @@ export function Activities({ enter }: { enter: (id: string) => void }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  function toggleForm() {
+    setEditing(!editing);
+    setError('');
+  }
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -35,7 +39,7 @@ export function Activities({ enter }: { enter: (id: string) => void }) {
         description: data.get('description'),
         startsAt: startsAt ? new Date(startsAt).toISOString() : null,
       });
-      enter(activity.id);
+      enter(activity.id, true);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -48,15 +52,11 @@ export function Activities({ enter }: { enter: (id: string) => void }) {
         <div>
           <h1>活动工作台</h1>
         </div>
-        <button
-          className={editing ? 'secondary' : 'primary'}
-          onClick={() => {
-            setEditing(!editing);
-            setError('');
-          }}
-        >
-          {editing ? '取消' : '＋ 新建活动'}
-        </button>
+        {(editing || (activities && activities.length > 0)) && (
+          <button className={editing ? 'secondary' : 'primary'} onClick={toggleForm} disabled={pending}>
+            {editing ? '取消' : '＋ 新建活动'}
+          </button>
+        )}
       </div>
       {editing && (
         <section className="panel">
@@ -98,29 +98,39 @@ export function Activities({ enter }: { enter: (id: string) => void }) {
         <div className="section-label">
           我的活动 <span>{activities?.length ?? '—'}</span>
         </div>
-        {activities === null ? (
-          <p className="empty">正在读取活动…</p>
-        ) : activities.length === 0 ? (
-          <p className="empty">还没有活动。新建活动后即可配置岗位。</p>
-        ) : (
-          activities.map((activity) => (
-            <article className="activity-card" key={activity.id}>
-              <header>
-                <span className="kind">{activity.kind || '活动'}</span>
-              </header>
-              <h2>
-                <button className="card-link" onClick={() => enter(activity.id)}>
-                  {activity.name}
-                </button>
-              </h2>
-              {activity.description && <p>{activity.description}</p>}
-              <footer>
-                <span>{activity.location || '地点待定'}</span>
-                <time>{dateTime(activity.startsAt)}</time>
-              </footer>
-            </article>
-          ))
-        )}
+        {activities === null
+          ? !error && (
+              <p className="empty" role="status">
+                正在读取活动…
+              </p>
+            )
+          : activities.length === 0
+            ? !editing && (
+                <div className="empty activity-empty">
+                  <h2>还没有活动</h2>
+                  <p>先创建一个活动，再添加岗位和邀请组员。</p>
+                  <button className="primary" onClick={toggleForm}>
+                    新建活动
+                  </button>
+                </div>
+              )
+            : activities.map((activity) => (
+                <article className="activity-card" key={activity.id}>
+                  <header>
+                    <span className="kind">{activity.kind || '活动'}</span>
+                  </header>
+                  <h2>
+                    <button className="card-link" onClick={() => enter(activity.id)}>
+                      {activity.name}
+                    </button>
+                  </h2>
+                  {activity.description && <p>{activity.description}</p>}
+                  <footer>
+                    <span>{activity.location || '地点待定'}</span>
+                    <time>{dateTime(activity.startsAt)}</time>
+                  </footer>
+                </article>
+              ))}
       </section>
     </main>
   );

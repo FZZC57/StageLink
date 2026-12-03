@@ -1,11 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@stagelink/contracts';
 import { api, ApiError, errorMessage } from './api';
 import { Brand } from './components/Brand';
 import { FormFeedback } from './components/FormFeedback';
 import { Access } from './features/Access';
 import { Activities } from './features/Activities';
-import { Room } from './features/Room';
+import { Room, type RoomView } from './features/Room';
+
+const sessionChangeKey = 'stagelink.session-change';
+
+function managerActivitySearch(path: URL) {
+  const activity = path.searchParams.get('activity');
+  if (!activity) return '';
+  const search = new URLSearchParams({ activity });
+  const view = path.searchParams.get('view');
+  if (view === 'stations' || view === 'records') search.set('view', view);
+  return '?' + search.toString();
+}
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -13,55 +24,135 @@ export function App() {
   const [error, setError] = useState('');
   const [path, setPath] = useState(() => new URL(location.href));
   const [leaving, setLeaving] = useState(false);
-  const navigate = (to: string, replace = false) => {
+  const sessionVersion = useRef(0);
+  const joining = path.pathname === '/join';
+  const registering = path.pathname === '/register';
+  const role = path.pathname === '/station' ? 'station' : 'manager';
+  const activeSession = session?.role === role ? session : null;
+  const navigate = useCallback((to: string, replace = false) => {
     if (replace) history.replaceState(null, '', to);
     else history.pushState(null, '', to);
     setPath(new URL(location.href));
-  };
-  const refresh = useCallback(async () => {
-    setError('');
-    setLoading(true);
-    try {
-      setSession(await api<Session>('/session'));
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) setSession(null);
-      else setError(errorMessage(cause));
-    } finally {
-      setLoading(false);
-    }
   }, []);
+  const refresh = useCallback(
+    async (showProgress = false) => {
+      if (joining) return;
+      const version = ++sessionVersion.current;
+      if (showProgress) {
+        setError('');
+        setLoading(true);
+      }
+      try {
+        const next = await api<Session>('/session', undefined, role);
+        if (version !== sessionVersion.current) return;
+        setSession((current) =>
+          current?.role === next.role &&
+          current.actorId === next.actorId &&
+          current.username === next.username &&
+          current.activityId === next.activityId &&
+          current.stationId === next.stationId
+            ? current
+            : next,
+        );
+        setError('');
+      } catch (cause) {
+        if (version !== sessionVersion.current) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          setSession(null);
+          setError('');
+        } else if (showProgress) setError(errorMessage(cause));
+      } finally {
+        if (version === sessionVersion.current) setLoading(false);
+      }
+    },
+    [joining, role],
+  );
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    void refresh(true);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === sessionChangeKey + ':' + role) void refresh();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      sessionVersion.current++;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh, role]);
   useEffect(() => {
     const update = () => setPath(new URL(location.href));
     window.addEventListener('popstate', update);
     return () => window.removeEventListener('popstate', update);
   }, []);
+  useEffect(() => {
+    if (registering && activeSession && !loading) navigate('/', true);
+  }, [registering, activeSession, loading, navigate]);
+  function sessionChanged(value: Session | null) {
+    const changedRole = value?.role ?? role;
+    sessionVersion.current++;
+    setSession(value);
+    setLoading(false);
+    setError('');
+    const managerDestination = value && !registering ? '/' + managerActivitySearch(path) : '/';
+    navigate(changedRole === 'station' ? '/station' : managerDestination, true);
+    try {
+      localStorage.setItem(sessionChangeKey + ':' + changedRole, Math.random().toString());
+    } catch {
+      // Tabs also check the server session when they return to the foreground.
+    }
+  }
   async function logout() {
     setLeaving(true);
     try {
-      await api('/logout', {});
-      setSession(null);
-      navigate('/', true);
+      await api('/logout', {}, role);
+      sessionChanged(null);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       setLeaving(false);
     }
   }
-  const joining = path.pathname === '/join';
-  const token = new URLSearchParams(path.hash.slice(1)).get('token') ?? '';
+  const token = joining ? (new URLSearchParams(path.hash.slice(1)).get('token') ?? '') : null;
   const activityId =
-    session?.role === 'station' ? session.activityId : path.searchParams.get('activity');
+    role === 'station'
+      ? activeSession?.activityId
+      : registering
+        ? null
+        : path.searchParams.get('activity');
+  const requestedView = path.searchParams.get('view');
+  const view =
+    requestedView === 'records' || (role === 'manager' && requestedView === 'stations')
+      ? requestedView
+      : 'overview';
+  function setView(next: RoomView) {
+    if (next === view) return;
+    const url = new URL(path);
+    if (next === 'overview') url.searchParams.delete('view');
+    else url.searchParams.set('view', next);
+    navigate(url.pathname + url.search);
+  }
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="top-inner">
           <Brand />
-          {session && !joining ? (
+          {activeSession && !joining ? (
             <div className="account">
-              <span>{session.role === 'manager' ? '活动负责人' : '岗位人员'}</span>
+              <span>{role === 'manager' ? '活动负责人' : '岗位人员'}</span>
+              {role === 'manager' && activeSession.username && (
+                <strong className="account-name" title={activeSession.username}>
+                  {activeSession.username}
+                </strong>
+              )}
               <button className="text-button" onClick={logout} disabled={leaving}>
                 {leaving ? '退出中…' : '退出'}
               </button>
@@ -71,10 +162,12 @@ export function App() {
           )}
         </div>
       </header>
-      {error ? (
+      {joining ? (
+        <Access key={'join:' + path.hash} mode="station" token={token} onSession={sessionChanged} />
+      ) : error ? (
         <main className="workspace">
           <FormFeedback message={error} error />
-          <button className="secondary" onClick={refresh}>
+          <button className="secondary" onClick={() => void refresh(true)}>
             重新连接
           </button>
         </main>
@@ -82,24 +175,31 @@ export function App() {
         <main className="workspace">
           <p role="status">正在检查会话…</p>
         </main>
-      ) : joining || !session ? (
+      ) : !activeSession ? (
         <Access
-          joining={joining}
-          token={token}
-          onSession={(value) => {
-            setSession(value);
-            navigate('/', true);
-          }}
+          key={path.pathname}
+          mode={role === 'station' ? 'station' : registering ? 'register' : 'login'}
+          token={null}
+          managerSearch={managerActivitySearch(path)}
+          onSession={sessionChanged}
         />
       ) : activityId ? (
         <Room
-          key={session.actorId + activityId}
-          session={session}
+          key={activeSession.actorId + activityId}
+          session={activeSession}
           activityId={activityId}
+          checkSession={refresh}
+          view={view}
+          setView={setView}
           back={() => navigate('/')}
         />
       ) : (
-        <Activities enter={(id) => navigate('/?activity=' + encodeURIComponent(id))} />
+        <Activities
+          key={activeSession.actorId}
+          enter={(id, setup) =>
+            navigate('/?activity=' + encodeURIComponent(id) + (setup ? '&view=stations' : ''))
+          }
+        />
       )}
       <footer className="page-footer">
         <span>StageLink</span>

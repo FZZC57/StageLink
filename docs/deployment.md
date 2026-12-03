@@ -16,14 +16,11 @@
 ```powershell
 docker compose up -d --build
 docker compose ps
-$env:ADMIN_USERNAME = 'dispatch'
-$env:ADMIN_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host '设置负责人口令' -AsSecureString)).Password
-docker compose exec -e ADMIN_USERNAME -e ADMIN_PASSWORD stagelink node apps/server/dist/cli.js init-owner
-Remove-Item Env:ADMIN_PASSWORD
-docker compose exec stagelink node apps/server/dist/cli.js seed
 ```
 
-可运行 `docker compose up -d --force-recreate` 后重新登录核对活动和记录。保留卷名及 Compose 项目名；`down -v` 会移除数据卷。初始化账户只执行一次，后续重建镜像不需再次初始化。
+打开网页即可注册负责人账号。若演示需要示例活动，在完成网页注册后，将命令中的用户名替换为实际账号，运行 `docker compose exec -e ADMIN_USERNAME=你的演示用户名 stagelink node apps/server/dist/cli.js seed`。
+
+可运行 `docker compose up -d --force-recreate` 后重新登录核对活动和记录。保留卷名及 Compose 项目名，`down -v` 会移除数据卷。
 
 ## HTTPS/WSS
 

@@ -89,7 +89,20 @@ try {
   });
   env.DATABASE_PATH = backup;
   await withServer(async () => assert.deepEqual(await list(), activities));
-  console.log('通过：迁移 → 初始化 → 重复载入示例 → 构建版登录 → 在线备份 → 使用备份重启');
+  env.DATABASE_PATH = join(directory, 'self-registration.sqlite');
+  await withServer(async () => {
+    const credentials = { username: '虚构课程负责人', password: randomBytes(20).toString('hex') };
+    const registered = await fetch(origin + '/api/register', {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    });
+    assert.equal(registered.status, 201);
+    assert.equal((await registered.json()).username, credentials.username);
+    cookie = registered.headers.get('set-cookie').split(';')[0];
+    assert.deepEqual(await list(), []);
+  });
+  console.log('通过：旧账号初始化与登录、示例载入、在线备份恢复、全新数据库自助注册并进入空工作台');
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

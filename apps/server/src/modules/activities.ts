@@ -177,7 +177,8 @@ export function snapshot(db: Store, activityId: string, session: Session, online
     );
     const tasks = db.all<Task>(
       `SELECT c.id,t.station_id AS stationId,c.content AS text,c.ack_deadline AS ackDeadline,
-       t.status AS state,c.created_at AS createdAt,t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt
+       t.status AS state,t.issue_note AS issueNote,c.created_at AS createdAt,
+       t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt
        FROM commands c JOIN command_targets t ON c.id=t.command_id
        WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC`,
       activityId,
