@@ -1,5 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { startService } from '../fixtures/service.js';
+
+function openStation(page: Page, name: string) {
+  return page.getByRole('button', { name: '查看' + name + '详情', exact: true }).click();
+}
 
 test('新负责人自行注册、建立活动，退出后能从原活动地址登录返回', async ({ page }) => {
   const service = await startService();
@@ -161,7 +165,8 @@ test('接单截止时间按服务器当前时刻校验，修改后按本地所�
 
     await chooseTime('55');
     await publish.click();
-    const task = page.getByRole('article').filter({ has: page.getByRole('heading', { name: content }) });
+    await openStation(page, '签到');
+    const task = page.locator('.task').filter({ hasText: content });
     await expect(task).toContainText('18:55');
     await expect(instructions).toHaveValue('');
     await expect(date).toContainText('选择日期');
@@ -170,6 +175,7 @@ test('接单截止时间按服务器当前时刻校验，修改后按本地所�
       tasks: [{ text: content, ackDeadline: Date.parse('2026-12-03T10:55:00Z'), state: 'PENDING' }],
     });
     await page.reload();
+    await openStation(page, '签到');
     await expect(task).toContainText('18:55');
   } finally {
     await context.close();
@@ -222,7 +228,8 @@ test('旧服务下快捷截止时间能跨午夜，服务端拒绝后可原地�
     await clock.getByRole('button', { name: '确定' }).click();
     await expect(error).toHaveCount(0);
     await publish.click();
-    const task = page.getByRole('article').filter({ has: page.getByRole('heading', { name: content }) });
+    await openStation(page, '签到');
+    const task = page.locator('.task').filter({ hasText: content });
     await expect(task).toContainText('00:09');
     const snapshot = await page.request.get(
       service.origin + '/api/activities/' + activity.id + '/snapshot?role=manager',
@@ -262,8 +269,17 @@ test('负责人邀请人员，手机端到岗、确认任务、刷新后报告�
     await expect(invitationsTab).toHaveAttribute('aria-current', 'page');
     await manager.reload();
     await expect(invitationsTab).toHaveAttribute('aria-current', 'page');
+    await manager.getByRole('button', { name: '现场总览' }).click();
+    await expect(manager.locator('.station-row')).toHaveCount(0);
+    await expect(manager.getByText('工作人员到岗', { exact: true })).toHaveCount(0);
+    await expect(manager.getByText(/到岗\s+\d+\s*\/\s*\d+\s*人/)).toHaveCount(0);
+    await manager.getByRole('button', { name: '添加第一个岗位' }).click();
     await manager.getByLabel('岗位名称').fill('签到');
     await manager.getByRole('button', { name: '添加岗位' }).click();
+    await expect(manager.locator('.invite-row')).toContainText('签到');
+    await manager.getByRole('button', { name: '现场总览' }).click();
+    await expect(manager.getByRole('button', { name: '查看签到详情' })).toContainText('到岗 0 / 0 人');
+    await manager.getByRole('button', { name: '岗位与邀请' }).click();
     await manager.getByRole('button', { name: '生成人员邀请' }).click();
     await expect(manager.getByRole('alert')).toContainText('当前邀请仅本机可用');
     await expect(manager.getByRole('alert')).toContainText('npm run start:lan');
@@ -274,18 +290,16 @@ test('负责人邀请人员，手机端到岗、确认任务、刷新后报告�
     await worker.getByLabel('姓名或称呼').fill('虚构小林');
     await worker.getByRole('button', { name: '加入岗位' }).click();
     await expect(worker.getByRole('heading', { name: '签到', exact: true })).toBeVisible();
-    await worker.getByRole('button', { name: '确认到岗' }).click();
+    await worker.getByRole('button', { name: '已准备，确认到岗' }).click();
     await expect(worker.locator('.personal-attendance')).toContainText('已到岗');
     await manager.getByRole('button', { name: '现场总览' }).click();
-    await expect(
-      manager.locator('.stats > div').filter({ hasText: '工作人员到岗' }).locator('strong'),
-    ).toHaveText(/1\s*\/\s*1\s*人/);
+    await expect(manager.locator('.station-row')).toContainText('到岗 1 / 1 人');
     await manager.getByLabel('目标岗位').selectOption({ label: '签到' });
     await manager.getByLabel('指令内容').fill(taskText);
     await manager.getByRole('button', { name: '发布指令' }).click();
-    const managerTask = manager
-      .getByRole('article')
-      .filter({ has: manager.getByRole('heading', { name: taskText }) });
+    await expect(manager.locator('.task')).toHaveCount(0);
+    await openStation(manager, '签到');
+    const managerTask = manager.locator('.task').filter({ hasText: taskText });
     const workerTask = worker
       .getByRole('article')
       .filter({ has: worker.getByRole('heading', { name: taskText }) });
@@ -338,12 +352,14 @@ test('同一浏览器保留负责人和岗位会话，刷新及岗位退出互�
     await manager.getByLabel('目标岗位').selectOption({ label: '入口签到' });
     await manager.getByLabel('指令内容').fill(taskText);
     await manager.getByRole('button', { name: '发布指令' }).click();
-    const managerTask = manager.getByRole('article').filter({ hasText: taskText });
+    await openStation(manager, '入口签到');
+    const managerTask = manager.locator('.task').filter({ hasText: taskText });
     const workerTask = worker.getByRole('article').filter({ hasText: taskText });
     await workerTask.getByRole('button', { name: '确认收到' }).click();
     await expect(managerTask).toContainText('已确认');
 
     await Promise.all([manager.reload(), worker.reload()]);
+    await openStation(manager, '入口签到');
     await expect(manager.getByText('活动负责人', { exact: true })).toBeVisible();
     await expect(worker.getByText('岗位人员', { exact: true })).toBeVisible();
     await expect(workerTask.getByRole('button', { name: '报告完成' })).toBeEnabled();
@@ -515,13 +531,10 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
     await guideInvitations.getByRole('button', { name: '生成人员邀请' }).click();
     await expect(guideInvitations.locator('[data-member-id]')).toHaveCount(1);
     await manager.getByRole('button', { name: '现场总览' }).click();
-    const attendanceTotal = manager
-      .locator('.stats > div')
-      .filter({ hasText: '工作人员到岗' })
-      .locator('strong');
     const checkInStatus = manager.locator('.station-row[data-station-id="' + checkIn.id + '"]');
     const guideStatus = manager.locator('.station-row[data-station-id="' + guide.id + '"]');
-    await expect(attendanceTotal).toHaveText(/0\s*\/\s*4\s*人/);
+    await expect(checkInStatus).toContainText('到岗 0 / 3 人');
+    await expect(guideStatus).toContainText('到岗 0 / 1 人');
     for (const [page, invitation, name] of [
       [workerA, invitations[0], '虚构小林'],
       [workerB, invitations[1], '虚构小周'],
@@ -530,18 +543,33 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
       await page.getByLabel('姓名或称呼').fill(name);
       await page.getByRole('button', { name: '加入岗位' }).click();
       await expect(page.locator('.personal-attendance')).toContainText(name);
-      await page.getByRole('button', { name: '确认到岗' }).click();
+      await page.getByRole('button', { name: '已准备，确认到岗' }).click();
       await expect(page.locator('.personal-attendance')).toContainText('已到岗');
     }
-    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
     await expect(checkInStatus).toContainText('到岗 2 / 3 人');
     await expect(guideStatus).toContainText('到岗 0 / 1 人');
+    await openStation(manager, '虚构签到岗');
     await expect(checkInStatus.locator('li').filter({ hasText: '虚构小林' })).toContainText('已到岗');
     await expect(checkInStatus.locator('li').filter({ hasText: '虚构小周' })).toContainText('已到岗');
+    await manager.getByLabel('目标岗位').selectOption(checkIn.id);
+    await manager.getByLabel('指令内容').fill('核对虚构名册');
+    await manager.getByRole('button', { name: '发布指令' }).click();
+    const task = checkInStatus.locator('.task').filter({ hasText: '核对虚构名册' });
+    const pending = task.getByLabel('未回执人员');
+    await expect(pending).toContainText('虚构小林');
+    await expect(pending).toContainText('虚构小周');
+    await workerA.getByRole('button', { name: '确认收到' }).click();
+    await workerA.getByRole('button', { name: '报告完成' }).click();
+    await expect(task).toContainText('已完成');
+    await expect(pending).toContainText('虚构小周');
+    await expect(pending).not.toContainText('虚构小林');
     await workerB.reload();
     await expect(workerB.locator('.personal-attendance')).toContainText('已到岗');
+    await workerB.getByRole('button', { name: '确认收到' }).click();
+    await expect(task.getByLabel('已回执人员')).toContainText('虚构小周');
+    await expect(pending).not.toContainText('虚构小周');
     await manager.reload();
-    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
+    await expect(checkInStatus).toContainText('到岗 2 / 3 人');
     await manager.getByRole('button', { name: '岗位与邀请' }).click();
     const firstMember = checkInInvitations.locator('[data-member-id="' + memberIds[0] + '"]');
     await firstMember.getByRole('button', { name: '补发加入链接' }).click();
@@ -557,12 +585,11 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
     await expect(replacement.locator('.personal-attendance')).toContainText('已到岗');
     await expect(workerA.getByRole('alert')).toContainText('会话已失效');
     await expect(workerA.getByRole('heading', { name: '加入执行岗位' })).toBeVisible();
-    await expect(workerA.getByRole('button', { name: '提交准备状态' })).toHaveCount(0);
+    await expect(workerA.getByRole('button', { name: '已准备，确认到岗' })).toHaveCount(0);
     await workerB.reload();
     await expect(workerB.locator('.personal-attendance')).toContainText('虚构小周');
     await expect(workerB.locator('.connection')).toContainText('已连接');
     await manager.getByRole('button', { name: '现场总览' }).click();
-    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
     await expect(checkInStatus).toContainText('到岗 2 / 3 人');
     await manager.getByRole('button', { name: '岗位与邀请' }).click();
     await expect(firstMember.getByRole('button', { name: '撤回名额' })).toHaveCount(0);
@@ -573,7 +600,6 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
     await unused.getByRole('button', { name: '确认撤回' }).click();
     await expect(unused).toHaveCount(0);
     await manager.getByRole('button', { name: '现场总览' }).click();
-    await expect(attendanceTotal).toHaveText(/2\s*\/\s*3\s*人/);
     await expect(checkInStatus).toContainText('到岗 2 / 2 人');
     expect(pageErrors).toEqual([]);
   } finally {
@@ -582,7 +608,7 @@ test('同岗三人独立到岗，刷新和补发不增加人数、不影响同�
   }
 });
 
-test('岗位关闭与重连后，总览自动刷新在线准备数并保留上报', async ({ page, browser }) => {
+test('岗位成员关页或总控重连，岗位到岗数保持一致', async ({ page, browser }) => {
   const service = await startService();
   const stationContext = await browser.newContext();
   try {
@@ -602,48 +628,31 @@ test('岗位关闭与重连后，总览自动刷新在线准备数并保留上�
     await page.getByLabel('密码').fill(service.password);
     await page.getByRole('button', { name: '登录工作台' }).click();
     await page.getByRole('button', { name: '虚构讲座' }).click();
-    const row = page.getByRole('article').filter({
-      has: page.getByRole('heading', { name: '入口签到', exact: true }),
-    });
-    const onlineCount = page.getByText('在线岗位', { exact: true }).locator('..').locator('strong');
-    const readyCount = page.getByText('在线且已准备', { exact: true }).locator('..').locator('strong');
-    await expect(onlineCount).toHaveText('0 / 1');
-    await expect(readyCount).toHaveText('0');
-
+    const row = page.locator('.station-row[data-station-id="' + station.id + '"]');
+    await expect(row).toContainText('到岗 0 / 1 人');
+    for (const title of ['在线岗位', '在线且已准备', '工作人员到岗', '待确认回执']) {
+      await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    }
     const worker = await stationContext.newPage();
     await worker.goto(station.url);
     await worker.getByLabel('姓名或称呼').fill('虚构签到员');
     await worker.getByRole('button', { name: '加入岗位' }).click();
-    await expect(onlineCount).toHaveText('1 / 1');
-    await expect(readyCount).toHaveText('0');
-    await worker.getByLabel('上报状态').selectOption('READY');
-    await worker.getByRole('button', { name: '提交准备状态' }).click();
-    await expect(readyCount).toHaveText('1');
-    await expect(row.getByText('已准备', { exact: true })).toBeVisible();
-
+    await expect(row).toContainText('到岗 0 / 1 人');
+    await worker.getByRole('button', { name: '已准备，确认到岗' }).click();
+    await expect(row).toContainText('到岗 1 / 1 人');
     await worker.close();
-    await expect(onlineCount).toHaveText('0 / 1');
-    await expect(readyCount).toHaveText('0');
-    await expect(row.getByText('终端离线', { exact: true })).toBeVisible();
-    await expect(row.getByText('上次上报：已准备', { exact: true })).toBeVisible();
-
     const rejoined = await stationContext.newPage();
     await rejoined.goto(service.origin + '/station');
-    await expect(onlineCount).toHaveText('1 / 1');
-    await expect(readyCount).toHaveText('1');
-    await expect(row.getByText('终端在线', { exact: true })).toBeVisible();
-    await expect(row.getByText('已准备', { exact: true })).toBeVisible();
+    await expect(rejoined.locator('.personal-attendance')).toContainText('已到岗');
+    await expect(row).toContainText('到岗 1 / 1 人');
 
     managerOffline = true;
     await disconnectManager();
-    await expect(onlineCount).toHaveText('— / 1');
-    await expect(readyCount).toHaveText('—');
-    await expect(row.getByText('连接状态待同步', { exact: true })).toBeVisible();
-
+    await expect(page.locator('.connection')).not.toHaveText('已连接');
+    await expect(row).toContainText('到岗 1 / 1 人');
     managerOffline = false;
-    await expect(onlineCount).toHaveText('1 / 1', { timeout: 20_000 });
-    await expect(readyCount).toHaveText('1');
-    await expect(row.getByText('终端在线', { exact: true })).toBeVisible();
+    await expect(page.locator('.connection')).toHaveText('已连接', { timeout: 20_000 });
+    await expect(row).toContainText('到岗 1 / 1 人');
   } finally {
     await Promise.all([page.close(), stationContext.close()]);
     await service.close();
@@ -679,18 +688,20 @@ test('一次派给两个岗位，现场困难与完成回执各自更新', async
     const instruction = '请核对各自的迎新资料袋';
     await manager.getByLabel('指令内容').fill(instruction);
     await manager.getByRole('button', { name: '发布指令' }).click();
-    const progress = manager
-      .getByRole('article')
-      .filter({ has: manager.getByRole('heading', { name: instruction }) });
-    await expect(progress).toHaveCount(1);
+    await openStation(manager, '签到');
+    await openStation(manager, '物资');
+    const registrationTask = manager.locator('.station-row[data-station-id="' + registration.id + '"] .task');
+    const suppliesTask = manager.locator('.station-row[data-station-id="' + supplies.id + '"] .task');
+    await expect(registrationTask).toContainText(instruction);
+    await expect(suppliesTask).toContainText(instruction);
     await registrationPage.getByRole('button', { name: '确认收到' }).click();
     await registrationPage.getByRole('button', { name: '报告完成' }).click();
-    await expect(progress.getByRole('listitem').filter({ hasText: '签到' })).toContainText('已完成');
+    await expect(registrationTask).toContainText('已完成');
     await suppliesPage.getByRole('button', { name: '确认收到' }).click();
     await suppliesPage.getByRole('button', { name: '报告困难' }).click();
     await suppliesPage.getByLabel('困难说明').fill('还缺十个资料袋');
     await suppliesPage.getByRole('button', { name: '提交困难' }).click();
-    await expect(progress.getByRole('listitem').filter({ hasText: '物资' })).toContainText(
+    await expect(suppliesTask).toContainText(
       '还缺十个资料袋',
     );
     await expect(registrationPage.getByText('还缺十个资料袋')).toHaveCount(0);
@@ -701,7 +712,8 @@ test('一次派给两个岗位，现场困难与完成回执各自更新', async
     );
     await suppliesPage.getByRole('button', { name: '恢复执行' }).click();
     await suppliesPage.getByRole('button', { name: '报告完成' }).click();
-    await expect(progress).toContainText('完成 2 / 2');
+    await expect(registrationTask).toContainText('已完成');
+    await expect(suppliesTask).toContainText('已完成');
     await manager.getByRole('button', { name: '执行记录' }).click();
     await expect(manager.getByRole('listitem').filter({ hasText: '还缺十个资料袋' })).toHaveCount(1);
   } finally {
@@ -755,21 +767,19 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
     await manager.getByRole('checkbox', { name: '虚构引导岗', exact: true }).check();
     await manager.getByLabel('指令内容').fill(taskText);
     await manager.getByRole('button', { name: '发布指令' }).click();
-    const command = manager.locator('.task').filter({ hasText: taskText });
-    const receipts = command.getByRole('listitem');
-    const checkInTask = command.locator('[data-station-id="' + checkIn.id + '"]');
-    const guideTask = command.locator('[data-station-id="' + guide.id + '"]');
-    await expect(command).toHaveCount(1);
-    await expect(command).toHaveAttribute('data-command-id', /.+/);
-    const commandId = (await command.getAttribute('data-command-id'))!;
-    await expect(receipts).toHaveCount(2);
-    await expect(checkInTask).toContainText('虚构签到岗');
-    await expect(guideTask).toContainText('虚构引导岗');
-    const pendingCount = manager
-      .locator('.stats > div')
-      .filter({ hasText: '待确认回执' })
-      .locator('strong');
-    await expect(pendingCount).toHaveText('2');
+    await expect(manager.locator('.task')).toHaveCount(0);
+    await openStation(manager, '虚构签到岗');
+    await openStation(manager, '虚构引导岗');
+    const checkInRow = manager.locator('.station-row[data-station-id="' + checkIn.id + '"]');
+    const guideRow = manager.locator('.station-row[data-station-id="' + guide.id + '"]');
+    const checkInTask = checkInRow.locator('.task');
+    const guideTask = guideRow.locator('.task');
+    await expect(checkInTask).toContainText(taskText);
+    await expect(checkInTask).toHaveAttribute('data-command-id', /.+/);
+    const commandId = (await checkInTask.getAttribute('data-command-id'))!;
+    await expect(guideTask).toHaveAttribute('data-command-id', commandId);
+    await expect(checkInTask.getByLabel('未回执人员')).toContainText('虚构签到员');
+    await expect(guideTask.getByLabel('未回执人员')).toContainText('虚构引导员');
     for (const worker of [checkInWorker, guideWorker]) {
       await expect(worker.locator('.task')).toHaveCount(1);
       await expect(worker.locator('.task')).toHaveAttribute('data-command-id', commandId);
@@ -778,7 +788,8 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
     await checkInWorker.getByRole('button', { name: '报告完成' }).click();
     await expect(checkInTask).toContainText('已完成');
     await expect(guideTask).toContainText('待确认');
-    await expect(pendingCount).toHaveText('1');
+    await expect(checkInTask.getByLabel('已回执人员')).toContainText('虚构签到员');
+    await expect(guideTask.getByLabel('未回执人员')).toContainText('虚构引导员');
     // 总控和两个岗位都保留原页面，等待服务重启后的新订阅快照。
     const resynced = [manager, checkInWorker, guideWorker].map((page) =>
       page.waitForEvent('websocket').then((socket) =>
@@ -795,17 +806,15 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
     await expect(guideWorker.locator('.task')).toHaveCount(1);
     await expect(guideWorker.getByRole('button', { name: '确认收到' })).toBeEnabled();
     await manager.reload();
-    await expect(receipts).toHaveCount(2);
+    await openStation(manager, '虚构签到岗');
+    await openStation(manager, '虚构引导岗');
     await expect(checkInTask).toContainText('已完成');
     await expect(guideTask).toContainText('待确认');
-    await manager.getByLabel('指令状态筛选').selectOption('COMPLETED');
-    await expect(receipts).toHaveCount(1);
-    await expect(checkInTask).toContainText('已完成');
-    await manager.getByLabel('指令状态筛选').selectOption('PENDING');
-    await expect(receipts).toHaveCount(1);
+    await checkInRow.getByLabel('指令状态筛选').selectOption('PENDING');
+    await expect(checkInTask).toHaveCount(0);
     await expect(guideTask).toContainText('待确认');
-    await manager.getByLabel('指令状态筛选').selectOption('all');
-    await expect(receipts).toHaveCount(2);
+    await checkInRow.getByLabel('指令状态筛选').selectOption('all');
+    await expect(checkInTask).toContainText('已完成');
     await guideWorker.reload();
     await expect(guideWorker.locator('.task')).toHaveCount(1);
     await expect(guideWorker.getByRole('button', { name: '确认收到' })).toBeEnabled();
@@ -875,13 +884,15 @@ for (const recovery of ['只读核实', '人工重试'] as const) {
         expect(requestIds).toHaveLength(1);
         expect(lookupIds).toContain(requestIds[0]);
       }
-      const command = page.locator('.task').filter({ hasText: '确认虚构引导路线' });
-      await expect(command).toHaveCount(1);
-      await expect(command).toHaveAttribute('data-command-id', /.+/);
-      const receipts = command.getByRole('listitem');
-      await expect(receipts).toHaveCount(2);
-      await expect(receipts.filter({ hasText: '虚构引导' })).toContainText('待确认');
-      await expect(receipts.filter({ hasText: '虚构签到' })).toContainText('待确认');
+      await openStation(page, '虚构引导');
+      await openStation(page, '虚构签到');
+      const tasks = page.locator('.task').filter({ hasText: '确认虚构引导路线' });
+      await expect(tasks).toHaveCount(2);
+      await expect(tasks.first()).toHaveAttribute('data-command-id', /.+/);
+      const id = (await tasks.first().getAttribute('data-command-id'))!;
+      await expect(tasks.last()).toHaveAttribute('data-command-id', id);
+      await expect(tasks.first()).toContainText('待确认');
+      await expect(tasks.last()).toContainText('待确认');
     } finally {
       await page.close();
       await service.close();

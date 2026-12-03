@@ -43,10 +43,9 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     await worker.goto(station.url);
     await worker.getByLabel('姓名或称呼').fill('虚构签到员');
     await worker.getByRole('button', { name: '加入岗位' }).click();
-    const attendance = worker.getByRole('button', { name: '确认到岗' });
-    const ready = worker.getByRole('button', { name: '提交准备状态' });
+    await manager.getByRole('button', { name: '查看签到岗详情' }).click();
+    const ready = worker.getByRole('button', { name: '已准备，确认到岗' });
     await expect(ready).toBeEnabled();
-    await expect(attendance).toBeEnabled();
     const earlierText = '请检查虚构签到表';
     await manager.getByLabel('指令内容').fill(earlierText);
     await manager.getByRole('button', { name: '发布指令' }).click();
@@ -60,7 +59,6 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     disconnect();
     await expect(worker.getByRole('status')).toContainText('连接中断');
     await expect(ready).toBeDisabled();
-    await expect(attendance).toBeDisabled();
     await expect(earlierAck).toBeDisabled();
     await manager.getByLabel('指令内容').fill(text);
     await manager.getByRole('button', { name: '发布指令' }).click();
@@ -73,14 +71,12 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     await phone.setOffline(false);
     await expect(worker.getByRole('status')).toContainText('正在同步');
     await expect(ready).toBeDisabled();
-    await expect(attendance).toBeDisabled();
     await expect(earlierAck).toBeDisabled();
     release();
     await expect(workerTask).toHaveCount(1);
     await expect(workerTask).toContainText('待确认');
     await expect(earlierAck).toBeEnabled();
     await expect(ready).toBeEnabled();
-    await expect(attendance).toBeEnabled();
     await expect(managerTask).toContainText('待确认');
     await workerTask.getByRole('button', { name: '确认收到' }).click();
     await expect(managerTask).toContainText('已确认');

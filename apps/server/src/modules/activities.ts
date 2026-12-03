@@ -183,29 +183,44 @@ export function snapshot(db: Store, activityId: string, session: Session, online
       session.stationId,
       session.stationId,
     );
-    const tasks = db.all<Task>(
+    const receiptOwner = session.role === 'station' ? session.actorId : null;
+    const rows = db.all<Omit<Task, 'memberReceipts'> & { memberReceipts: string | null }>(
       `SELECT c.id,t.station_id AS stationId,c.content AS text,c.ack_deadline AS ackDeadline,
        t.status AS state,t.issue_note AS issueNote,c.created_at AS createdAt,
-       t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt
+       t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
+       CASE WHEN t.tracks_members=1 THEN (
+         SELECT json_group_array(json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at))
+         FROM command_member_receipts r WHERE r.command_id=c.id AND r.station_id=t.station_id
+           AND (? IS NULL OR r.member_id=?)
+       ) END AS memberReceipts
        FROM commands c JOIN command_targets t ON c.id=t.command_id
        WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC,t.station_id`,
+      receiptOwner,
+      receiptOwner,
       activityId,
       session.stationId,
       session.stationId,
     );
+    const tasks = rows.map(({ memberReceipts, ...task }) => ({
+      ...task,
+      memberReceipts:
+        memberReceipts === null ? null : (JSON.parse(memberReceipts) as Task['memberReceipts']),
+    }));
     const throughSeq = db.one<{ seq: number }>('SELECT seq FROM activities WHERE id=?', activityId)!.seq;
-    const staff = db.all<Omit<StaffMember, 'hasJoined'> & { hasJoined: number }>(
-      `SELECT m.id,m.station_id AS stationId,m.name,m.invited_at AS invitedAt,
+    const staff = db
+      .all<Omit<StaffMember, 'hasJoined'> & { hasJoined: number }>(
+        `SELECT m.id,m.station_id AS stationId,m.name,m.invited_at AS invitedAt,
        m.arrived_at AS arrivedAt,m.has_joined AS hasJoined,i.expires_at AS inviteExpiresAt,
        i.public_version AS inviteVersion
        FROM station_members m JOIN stations s ON s.id=m.station_id
        LEFT JOIN invites i ON i.member_id=m.id
        WHERE s.activity_id=? AND (? IS NULL OR m.station_id=?)
        ORDER BY m.invited_at,m.rowid`,
-      activityId,
-      session.stationId,
-      session.stationId,
-    ).map((member) => ({ ...member, hasJoined: Boolean(member.hasJoined) }));
+        activityId,
+        session.stationId,
+        session.stationId,
+      )
+      .map((member) => ({ ...member, hasJoined: Boolean(member.hasJoined) }));
     // 人数取自持久化的人员记录；不能用连接数或岗位准备标志推算。
     const attendance = stations.map((station) => {
       const members = staff.filter((member) => member.stationId === station.id);

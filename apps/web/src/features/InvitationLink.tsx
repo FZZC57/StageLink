@@ -78,7 +78,7 @@ export function InvitationLink({ invite, expired }: { invite: Invite; expired: b
             </p>
           </div>
         ) : (
-          <p>此邀请限一位工作人员加入</p>
+          <p>此邀请限一位成员加入</p>
         )}
         {expired ? (
           <p className="feedback error" role="alert">

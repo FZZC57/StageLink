@@ -48,6 +48,10 @@ export const taskSchema = z.object({
   createdAt: timestamp,
   acknowledgedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
+  memberReceipts: z
+    .array(z.object({ memberId: id, acknowledgedAt: timestamp.nullable() }))
+    .nullable()
+    .optional(),
 });
 export const sessionSchema = z.object({
   actorId: id,

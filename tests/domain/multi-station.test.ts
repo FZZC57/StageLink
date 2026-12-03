@@ -251,6 +251,13 @@ describe('多岗位发令的事务与幂等', () => {
   });
 
   it('共享接单期限下仅未确认目标过期，已确认目标仍可完成', () => {
+    db.run(
+      'INSERT INTO station_members(id,station_id,name,invited_at,has_joined) VALUES(?,?,?,?,1)',
+      stationIds[1],
+      stationIds[1],
+      '虚构检录员',
+      21,
+    );
     const published = applyOperation(
       db,
       operation({ stationIds, text: '限时入口演练', ackDeadline: 100 }),
@@ -268,6 +275,10 @@ describe('多岗位发令的事务与幂等', () => {
       stationIds[2],
     ]);
     expect(expirePending(db, 101, activityId)).toEqual([]);
+    const expired = snapshot(db, activityId, owner, []).tasks.find(
+      (task) => task.stationId === stationIds[1],
+    );
+    expect(expired?.memberReceipts).toEqual([{ memberId: stationIds[1], acknowledgedAt: null }]);
     expect(
       applyOperation(db, receipt('complete', commandId, 'finish'), worker(stationIds[0]), () => 120)
         .result.ok,

@@ -8,7 +8,7 @@
 | B 业务、权限与数据 | apps/server/src/modules/http.ts → auth.ts / activities.ts；domain/commands.ts → persistence/store.ts、schema.ts。 | 设计取消或异常报告的合法转换、事务与幂等结果；补迁移和受控时钟测试。跨活动和重复请求用例继续通过，旧库可升级。 |
 | C 通信、部署与故障验证 | packages/contracts/src/index.ts → server/src/realtime/hub.ts → web/src/realtime/connection.ts，再读 tests/integration 和 deploy。 | 采集多设备的推送、重连、后台恢复数据。若引入增量流，写清授权游标和过期回退，验证漏推送后状态集合等同于服务端新快照。 |
 
-**可用于答辩的三段操作。** A 用两个不同活动配置同一个界面，在手机视口完成岗位操作。B 展示截止时刻和幂等冲突测试，并解释为什么业务事件、请求结果、目标状态一起提交。C 保持两个标签页在线，断开一个，展示在线集合和重连后的权威视图。说清 TCP 和 WebSocket 底层由运行时/库提供，现场消息语义、授权、状态恢复由工程实现。
+**可用于答辩的三段操作。** A 用两个不同活动配置同一个界面，在手机视口完成岗位操作。B 展示截止时刻和幂等冲突测试，并解释为什么业务事件、请求结果、目标状态一起提交。C 保持两个标签页在线，断开一个，在协议快照中查看在线集合，核对浏览器重连后的到岗与回执名单。说清 TCP 和 WebSocket 底层由运行时/库提供，现场消息语义、授权、状态恢复由工程实现。
 
 ## v0.2 代码审查与答辩
 
@@ -16,7 +16,7 @@
 
 | 阅读方向 | 原有限制 → 改动位置 → 验证证据 |
 | --- | --- |
-| A 页面与使用流程 | 原「目标岗位」为单选；[Tasks.tsx](../apps/web/src/features/Tasks.tsx)改为多选，单选仍发送旧字段，总控以明确的 `(commandId, stationId)` 组合标识每条回执；[Room.tsx](../apps/web/src/features/Room.tsx)按目标统计「待确认回执」。[浏览器测试](../tests/browser/field-workflow.spec.ts)证明签到岗完成时引导岗待确认，刷新后两行不混淆，并保留原单岗位流程。 |
+| A 页面与使用流程 | 原「目标岗位」为单选；[Tasks.tsx](../apps/web/src/features/Tasks.tsx)改为多选，单选仍发送旧字段，总控以明确的 `(commandId, stationId)` 组合标识每条回执；[StationOverview.tsx](../apps/web/src/features/StationOverview.tsx)按岗位列出到岗人数，[TaskList.tsx](../apps/web/src/features/TaskList.tsx)在岗位详情中列出每条指令的未回执成员。[浏览器测试](../tests/browser/field-workflow.spec.ts)证明签到岗完成时引导岗待确认，刷新后两行不混淆，并保留原单岗位流程。 |
 | B 业务事务与数据 | 数据库已有一对多关系，原 publish 只插入一个目标；[commands.ts](../apps/server/src/domain/commands.ts)先校验全部岗位，再在一个事务内创建指令、所有目标、逐岗事件和结果。[领域测试](../tests/domain/multi-station.test.ts)证明无效目标不会部分发布，第二目标/事件写失败整笔回滚，各岗独立完成或过期。 |
 | C 协议与故障恢复 | 原协议只有 stationId；[公共契约](../packages/contracts/src/index.ts)新增互斥的 stationIds，限制数量与重复；[commands.ts](../apps/server/src/domain/commands.ts)规范化发布指纹并兼容旧请求。[集成测试](../tests/integration/multi-station.test.ts)证明丢回复重启后原编号仍只有一条指令、每岗一条目标，快照/记录/推送按岗位隔离；浏览器用例覆盖刷新后的核实与人工重试。 |
 
@@ -32,13 +32,13 @@
 
 | 阅读方向 | 改动位置与验收重点 |
 | --- | --- |
-| A 逐人分发与总控人数 | [Stations.tsx](../apps/web/src/features/Stations.tsx)按岗批量生成人员邀请、逐人补发；[Access.tsx](../apps/web/src/features/Access.tsx)填写姓名或称呼；[Tasks.tsx](../apps/web/src/features/Tasks.tsx)本人确认到岗及名单；[Room.tsx](../apps/web/src/features/Room.tsx)统计总已到/应到，岗位在线单独显示。用 README 的 20 位工作人员分岗例子解释一份邀请为什么只交给一人。 |
+| A 岗位到岗与回执详情 | 从「岗位与邀请」添加名额，到总览查看该岗位的到岗人数。展开岗位查看每条指令的已回执及未回执人员，用同岗两位成员演示个人确认和共享任务进展。 |
 | B 人员、会话与兼容迁移 | [schema.ts](../apps/server/src/persistence/schema.ts)追加 station_members 和成员级邀请/会话约束；[staff.ts](../apps/server/src/modules/staff.ts)原子新增或补发；[auth.ts](../apps/server/src/modules/auth.ts)兑换只替换本人成员会话。[人员领域测试](../tests/domain/staff.test.ts)验证旧 Cookie、旧 actorId/请求、未用邀请 hash/expiry 保留，旧到岗不推断。 |
 | C 到岗事务与身份边界 | [公共契约](../packages/contracts/src/index.ts)增加 arrive 和人员快照；[commands.ts](../apps/server/src/domain/commands.ts)用 session.actorId 确认本人首次到岗；[activities.ts](../apps/server/src/modules/activities.ts)由持久化成员行统计，到岗事件提交后通知。[人员集成测试](../tests/integration/staff.test.ts)验证重试、重启、断线和跨岗隔离。 |
 
 答辩时说明这三个区别：
 
-1. **人员到岗、岗位在线与岗位任务回执各有依据。** 到岗来自本人手动确认并持久化；在线来自有效连接；任务完成来自 command_targets 的岗位状态。一个岗位有八个人时，到岗可以是 6/8，在线仍只是一个岗位，任务仍只有该岗一条回执。
+1. **人员到岗、岗位在线与岗位任务回执各有依据。** 到岗来自本人手动确认并持久化；在线来自有效连接；任务完成来自 command_targets 的岗位状态。一个岗位有八个人时，到岗可以是 6/8，八个人共享一个任务进度，每人的确认时间分别保存，未回执名单可以与到岗名单不同。
 2. **新增人员与给原人员补发不能混用。** 新邀请增加一个成员名额；补发保留成员 ID、人数及首次到岗时间。补发只换未用 token，兑换时才替换本人的旧设备会话，不影响同岗其他人。
 3. **个人身份隔离请求，岗位身份共享工作。** actorId 是成员 ID，请求结果与 arrive 对象按本人隔离；stationId 决定可见岗位、任务和本站名单。迁移让旧会话成员 ID 等于原 stationId，维持原请求键，历史到岗仍为空，避免伪造记录。
 

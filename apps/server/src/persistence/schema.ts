@@ -109,4 +109,14 @@ export const migrations = [
     );`,
   `ALTER TABLE invites ADD COLUMN public_version TEXT NOT NULL DEFAULT '';
   UPDATE invites SET public_version=lower(hex(randomblob(16)));`,
+  `ALTER TABLE command_targets ADD COLUMN tracks_members INTEGER NOT NULL DEFAULT 0
+    CHECK(tracks_members IN (0,1));
+  CREATE TABLE command_member_receipts (
+    command_id TEXT NOT NULL, station_id TEXT NOT NULL, member_id TEXT NOT NULL,
+    acknowledged_at INTEGER,
+    PRIMARY KEY(command_id,station_id,member_id),
+    FOREIGN KEY(command_id,station_id) REFERENCES command_targets(command_id,station_id),
+    FOREIGN KEY(station_id,member_id) REFERENCES station_members(station_id,id) ON DELETE CASCADE
+  );
+  CREATE INDEX receipts_by_member ON command_member_receipts(station_id,member_id);`,
 ];

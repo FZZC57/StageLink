@@ -60,8 +60,14 @@ function publish(
   db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
   for (const station of stations) {
     db.run(
-      "INSERT INTO command_targets(activity_id,command_id,station_id,status) VALUES(?,?,?,'PENDING')",
+      "INSERT INTO command_targets(activity_id,command_id,station_id,status,tracks_members) VALUES(?,?,?,'PENDING',1)",
       op.activityId,
+      id,
+      station.id,
+    );
+    db.run(
+      `INSERT INTO command_member_receipts(command_id,station_id,member_id)
+       SELECT ?,station_id,id FROM station_members WHERE station_id=?`,
       id,
       station.id,
     );
@@ -135,14 +141,29 @@ function recordReceipt(
   if (target.state === 'EXPIRED') return { ok: false, code: 'EXPIRED', message: '指令已过接单截止时间' };
   let eventType: string;
   let summary: string;
+  const previousState = target.state;
   switch (op.type) {
-    case 'ack':
-      if (target.state !== 'PENDING') return { ok: true, commandId };
+    case 'ack': {
+      const personal = db.run(
+        `UPDATE command_member_receipts SET acknowledged_at=?
+         WHERE command_id=? AND station_id=? AND member_id=? AND acknowledged_at IS NULL`,
+        now,
+        commandId,
+        station.id,
+        memberId,
+      );
+      if (target.state !== 'PENDING') {
+        if (!personal.changes) return { ok: true, commandId };
+        eventType = 'command.memberAcknowledged';
+        summary = '个人确认收到 · ' + target.text;
+        break;
+      }
       target.state = 'ACKNOWLEDGED';
       target.acknowledgedAt = now;
       eventType = 'command.acknowledged';
       summary = '确认收到 · ' + target.text;
       break;
+    }
     case 'reportIssue':
       if (target.state === 'BLOCKED' && target.issueNote === op.payload.note)
         return { ok: true, commandId };
@@ -173,15 +194,17 @@ function recordReceipt(
       summary = '报告完成 · ' + target.text;
       break;
   }
-  db.run(
-    'UPDATE command_targets SET status=?,issue_note=?,acknowledged_at=?,completed_at=? WHERE command_id=? AND station_id=?',
-    target.state,
-    target.issueNote,
-    target.acknowledgedAt,
-    target.completedAt,
-    commandId,
-    station.id,
-  );
+  if (target.state !== previousState) {
+    db.run(
+      'UPDATE command_targets SET status=?,issue_note=?,acknowledged_at=?,completed_at=? WHERE command_id=? AND station_id=?',
+      target.state,
+      target.issueNote,
+      target.acknowledgedAt,
+      target.completedAt,
+      commandId,
+      station.id,
+    );
+  }
   const member = db.one<{ name: string }>(
     'SELECT name FROM station_members WHERE id=? AND station_id=?',
     memberId,
@@ -207,7 +230,7 @@ function change(
   }
   if (session.role !== 'station' || !session.stationId) throw forbidden();
   const station = requireStation(db, op.activityId, session.stationId);
-  if (op.type === 'arrive') {
+  if (op.type === 'arrive' || (op.type === 'ready' && op.payload.readiness === 'READY')) {
     const member = db.one<{ name: string; arrivedAt: number | null }>(
       'SELECT name,arrived_at AS arrivedAt FROM station_members WHERE id=? AND station_id=?',
       session.actorId,
@@ -231,7 +254,7 @@ function change(
         ),
       );
     }
-    return { ok: true };
+    if (op.type === 'arrive') return { ok: true };
   }
   return op.type === 'ready'
     ? reportReadiness(db, op, station, now, events)

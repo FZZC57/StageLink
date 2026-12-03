@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Operation, Session } from '@stagelink/contracts';
 import { applyOperation } from '../../apps/server/src/domain/commands.js';
-import { createActivity, createStation } from '../../apps/server/src/modules/activities.js';
+import { createActivity, createStation, snapshot } from '../../apps/server/src/modules/activities.js';
 import { digest, join, resolveSession } from '../../apps/server/src/modules/auth.js';
 import {
   createInvitations,
@@ -121,8 +121,9 @@ describe('人员邀请、成员会话与旧库迁移', () => {
           table,
           old
             .prepare(
-              (table === 'command_targets' ? "SELECT *, '' AS issue_note FROM " : 'SELECT * FROM ') +
-                table,
+              (table === 'command_targets'
+                ? "SELECT *, '' AS issue_note,0 AS tracks_members FROM "
+                : 'SELECT * FROM ') + table,
             )
             .all(),
         ],
@@ -135,6 +136,9 @@ describe('人员邀请、成员会话与旧库迁移', () => {
       for (const [table, rows] of Object.entries(preserved)) {
         expect(migrated.all('SELECT * FROM ' + table)).toEqual(rows);
       }
+      expect(snapshot(migrated, 'activity-a', owner, []).tasks).toMatchObject([
+        { id: 'old-command', state: 'ACKNOWLEDGED', acknowledgedAt: 101, memberReceipts: null },
+      ]);
       expect(resolveSession(migrated, digest('old-owner-cookie'), 1000)).toEqual({
         ...owner,
         username: '虚构旧负责人',
@@ -289,6 +293,47 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     expect(count('requests')).toBe(1);
   });
 
+  it('个人准备保留同岗问题，显式上报岗位已准备与本人到岗一起提交', () => {
+    const [a, b] = createInvitations(db, activityId, stationId, 2, 30, 1000).invitations.map((invite) =>
+      resolveSession(db, digest(join(db, invite.token, 40, 1000).secret), 40),
+    );
+    const ready: Extract<Operation, { type: 'ready' }> = {
+      protocolVersion: 1,
+      type: 'ready',
+      requestId: 'ready',
+      activityId,
+      payload: { readiness: 'READY' },
+    };
+    const issue: typeof ready = {
+      ...ready,
+      requestId: 'issue',
+      payload: { readiness: 'ISSUE', note: '缺少桌椅' },
+    };
+    expect(applyOperation(db, issue, a, () => 45).result.ok).toBe(true);
+    expect(member(a.actorId)?.arrivedAt).toBeNull();
+
+    const arrive: Operation = { ...ready, type: 'arrive', requestId: 'arrive', payload: {} };
+    expect(applyOperation(db, arrive, b, () => 48).result.ok).toBe(true);
+    const stationState = () => db.one('SELECT readiness,note FROM stations WHERE id=?', stationId);
+    expect(stationState()).toEqual({ readiness: 'ISSUE', note: '缺少桌椅' });
+    expect(member(b.actorId)?.arrivedAt).toBe(48);
+
+    db.connection.exec(`CREATE TEMP TRIGGER reject_ready BEFORE INSERT ON events
+      WHEN NEW.type='station.readiness' BEGIN SELECT RAISE(ABORT,'test readiness failure'); END;`);
+    expect(() => applyOperation(db, ready, a, () => 50)).toThrow('test readiness failure');
+    expect(member(a.actorId)?.arrivedAt).toBeNull();
+    expect(stationState()).toEqual({ readiness: 'ISSUE', note: '缺少桌椅' });
+    db.connection.exec('DROP TRIGGER reject_ready');
+
+    expect(applyOperation(db, ready, a, () => 60).result.ok).toBe(true);
+    expect(stationState()).toEqual({ readiness: 'READY', note: '' });
+    const laterIssue = { ...issue, requestId: 'issue-again' };
+    expect(applyOperation(db, laterIssue, a, () => 70).result.ok).toBe(true);
+    expect(member(a.actorId)?.arrivedAt).toBe(60);
+    expect(member(b.actorId)?.arrivedAt).toBe(48);
+    expect(db.one("SELECT count(*) AS n FROM events WHERE type='staff.arrived'")).toEqual({ n: 2 });
+  });
+
   it('补发不增加人数或清除到岗，兑换时仅替换同一成员的会话', () => {
     const [first, second] = createInvitations(db, activityId, stationId, 2, 30, 1000).invitations;
     const a = join(db, first.token, 40, 1000, '虚构小林');
@@ -359,7 +404,9 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     join(db, added.token, 105, 10);
     const renewed = renewInvitation(db, activityId, stationId, added.memberId, 110, 200).invitation;
     db.run('DELETE FROM sessions WHERE member_id=?', added.memberId);
-    expect(() => withdrawInvitation(db, activityId, stationId, added.memberId, 120)).toThrow('已加入岗位');
+    expect(() => withdrawInvitation(db, activityId, stationId, added.memberId, 120)).toThrow(
+      '已加入岗位',
+    );
     expect(join(db, renewed.token, 125, 20).event.type).toBe('staff.joined');
   });
 

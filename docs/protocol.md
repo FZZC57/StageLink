@@ -15,9 +15,9 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 | 客户端 type | payload | 操作人、结果 |
 | --- | --- | --- |
 | publish | stationId 或 stationIds（二选一）、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建一条指令及所有目标，返回一个 commandId |
-| arrive | `{}`，无可指定的成员或岗位字段 | 当前工作人员手动确认到岗，保存首次到岗时间；重复确认不重复计数 |
-| ready | readiness，可选 note | 本岗位上报 NOT_READY / READY / ISSUE，岗位情况独立于个人到岗 |
-| ack | commandId | 本岗位任一工作人员人工确认，回执由同岗成员共享 |
+| arrive | `{}` | 「已准备，确认到岗」，保存本人的首次到岗时间，保留当前共享岗位情况 |
+| ready | readiness，可选 note | 显式上报岗位情况。READY 同时登记操作者本人首次到岗；ISSUE 和 NOT_READY 保留已有到岗记录 |
+| ack | commandId | 本岗位接单；当前操作者属于本指令收件名单时，同时登记其个人回执。岗位已接单后其余收件人仍可确认 |
 | reportIssue | commandId、note（去除首尾空白后 1–300 字符） | 已确认的岗位说明困难，自己的目标转为 BLOCKED |
 | resume | commandId | 本岗位解决困难后恢复为 ACKNOWLEDGED |
 | complete | commandId | 本岗位任一工作人员对已确认的任务报告完成 |
@@ -43,13 +43,15 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 
 发布指令时，网页把所选的本地日期和时刻换算为 Unix 毫秒，精确到所选分钟的 00 秒。网页用快照帧的 `serverTime` 估算服务器当前时间，提前提示已到期的输入。服务端在处理发布请求时校验 `ackDeadline > now`，未指定截止时间时跳过此项。连接到省略 `serverTime` 的旧服务时，由服务端校验是否到期。
 
-`snapshot.tasks` 按「指令＋岗位」返回目标行，`task.id` 是 `commandId`。负责人可以收到相同 `id`、不同 `stationId` 的多行，必须用二者的组合区分回执；待确认数量按目标行统计。岗位只收到本站目标行，`ack` / `complete` 仍只带 `commandId`，目标岗位来自服务端会话。同岗所有成员共享该目标行；签到岗完成同一指令时，引导岗的状态、确认时间和完成时间均独立保存。
+`snapshot.tasks` 每行对应一个 `(任务 id, stationId)`。`ack` 和 `complete` 的目标岗位由会话确定。不同岗位的状态、接单时间和完成时间独立。
 
-两位成员同时确认或完成同一岗位任务时，服务端保留首次有效操作的时间，记录一条相应的业务事件。新记录的摘要包含实际操作者当时的称呼。另一位成员重试同一操作可以拿到成功响应，岗位回执仍只有一份。
+岗位首次接单写入 `command.acknowledged`；同岗其他收件人随后确认时写入 `command.memberAcknowledged`，更新该人的回执并推送快照。重复确认保留其首次时间，岗位任务只完成一次。
+
+`task.memberReceipts` 包含每个收件人的 `memberId` 与 `acknowledgedAt`（Unix 毫秒，未确认时为 `null`）。负责人可查看目标岗全部收件名额，岗位端只读取本人条目。发布时已有但尚未领取的名额也进入名单，撤回未用名额后移除。后续新增的名额适用于之后的指令。升级前指令返回 `null`，旧服务也可能省略此字段；均表示历史个人名单未知。新任务的空数组表示当前视图内无收件人。
 
 `snapshot.attendance` 为 `{stationId, invitedCount, arrivedCount}` 数组，`snapshot.staff` 为 `{id, stationId, name, invitedAt, arrivedAt, inviteExpiresAt, inviteVersion, hasJoined}` 数组。`id` 为成员 ID，`hasJoined` 表示该成员曾经兑换邀请。`inviteVersion` 是当前邀请的公开标识，补发时会更换。旧服务可能省略这两个字段。`arrivedAt:null` 表示本人尚未确认到岗，`inviteExpiresAt:null` 表示当前没有未兑换邀请。时间为 Unix 毫秒，旧库迁移成员的 `invitedAt:0` 表示历史邀请时间未知。过期邀请保留原到期时间，负责人仍可撤回未领用的名额。
 
-负责人获得全活动的名单与统计，岗位成员只获得本站的名单与统计。总控「工作人员到岗」显示各岗 `arrivedCount` 之和 / `invitedCount` 之和。分母随新增名额增加，随撤回未用名额减少。补发只更新链接。`online` 列出至少有一个有效 WebSocket 连接的岗位 ID。
+总控按自定义岗位展示 `arrivedCount / invitedCount`，展开后可查名单与指令回执。新增或撤回名额改变该岗应到人数。`online` 继续提供协议层的有效连接信息。
 
 困难上报和恢复分别产生 `command.issueReported` 与 `command.resumed` 事件。目标行在 BLOCKED 状态保留 `issueNote`。恢复执行时清空当前说明，原说明留在执行记录，首次确认时间保持不变。处于 BLOCKED 的岗位应先恢复，再提交完成回执。其他收件岗位独立处理各自的目标。
 

@@ -88,13 +88,89 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
         { id: commandId, stationId: station.id, state: 'COMPLETED', acknowledgedAt, completedAt },
       ]);
       const events = snapshot.events.filter((event) => event.seq > baseline).reverse();
-      expect(events.map((event) => event.type)).toEqual(['command.acknowledged', 'command.completed']);
-      expect(events.map((event) => event.serverTime)).toEqual([acknowledgedAt, completedAt]);
+      expect(events.map((event) => event.type)).toEqual([
+        'command.acknowledged',
+        'command.memberAcknowledged',
+        'command.completed',
+      ]);
+      expect(events.map((event) => event.serverTime)).toEqual([
+        acknowledgedAt,
+        acknowledgedAt,
+        completedAt,
+      ]);
+      const expected = peer === owner ? invitations : [invitations[workers.indexOf(peer)]];
+      expect(snapshot.tasks[0].memberReceipts).toHaveLength(expected.length);
+      expect(snapshot.tasks[0].memberReceipts).toEqual(
+        expect.arrayContaining(expected.map(({ memberId }) => ({ memberId, acknowledgedAt }))),
+      );
       for (const event of events) {
         expect(event.payload).toMatchObject({ stationId: station.id, commandId });
         expect(event.payload.summary).toMatch(/虚构签到岗（虚构小[林陈]）/);
       }
     }
+  });
+
+  it('指令名册在发布时确定，撤回空位会移除，成员在岗位完成后仍可补签', async () => {
+    const { activity, station, path, owner } = await room();
+    const invite = async (count: number) =>
+      (
+        await service.json<{ invitations: Invitation[] }>(
+          path + '/invitations',
+          { count },
+          service.owner,
+        )
+      ).invitations;
+    const [first, second, withdrawn] = await invite(3);
+    const firstWorker = await open(activity.id, await join(first, '虚构签到员甲'));
+    const deadline = service.now() + 1000;
+    const publish = owner.message('publish', {
+      stationId: station.id,
+      text: '虚构核对名册',
+      ackDeadline: deadline,
+    });
+    const { commandId } = await owner.submit(publish);
+    expect((await owner.snapshot()).tasks[0].memberReceipts).toHaveLength(3);
+    expect(
+      (await service.http(path + '/invitations/' + withdrawn.memberId + '/withdraw', {}, service.owner))
+        .status,
+    ).toBe(204);
+    const [later] = await invite(1);
+    const replacement = await open(activity.id, await join(later, '虚构后补人员'));
+    expect((await replacement.snapshot()).tasks[0].memberReceipts).toEqual([]);
+    expect(await owner.submit(publish)).toMatchObject({ ok: true, commandId });
+    const firstTime = service.now();
+    expect((await firstWorker.submit(firstWorker.message('ack', { commandId }))).ok).toBe(true);
+    expect((await firstWorker.submit(firstWorker.message('complete', { commandId }))).ok).toBe(true);
+    const memberRows = async () => (await owner.snapshot()).tasks[0].memberReceipts;
+    expect(await memberRows()).toEqual(
+      expect.arrayContaining([
+        { memberId: first.memberId, acknowledgedAt: firstTime },
+        { memberId: second.memberId, acknowledgedAt: null },
+      ]),
+    );
+    expect(await memberRows()).toHaveLength(2);
+    const secondCookie = await join(second, '虚构签到员乙');
+    const secondWorker = await open(activity.id, secondCookie);
+    service.at(deadline + 100);
+    const supplement = secondWorker.message('ack', { commandId });
+    expect((await secondWorker.submit(supplement)).ok).toBe(true);
+    service.at(deadline + 200);
+    expect((await secondWorker.submit(supplement)).ok).toBe(true);
+    await service.restart();
+    const restored = await (await open(activity.id, service.owner)).snapshot();
+    expect(restored.tasks[0]).toMatchObject({
+      id: commandId,
+      state: 'COMPLETED',
+      completedAt: firstTime,
+      acknowledgedAt: firstTime,
+      memberReceipts: expect.arrayContaining([
+        { memberId: first.memberId, acknowledgedAt: firstTime },
+        { memberId: second.memberId, acknowledgedAt: deadline + 100 },
+      ]),
+    });
+    expect(restored.events.filter((event) => event.type === 'command.memberAcknowledged')).toHaveLength(
+      1,
+    );
   });
 
   it('每人一份邀请，同岗加入不互踢；到岗按成员去重，断线和重启不改变人数', async () => {
@@ -127,19 +203,22 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     expect((await workerA.snapshot()).tasks[0].id).toBe(command.commandId);
     expect((await workerB.snapshot()).tasks[0].id).toBe(command.commandId);
 
-    const arrive = workerA.message('arrive', {}, 'same-request-id');
-    expect((await workerA.submit(arrive)).ok).toBe(true);
-    expect((await workerA.submit(arrive)).ok).toBe(true);
+    const ready = workerA.message('ready', { readiness: 'READY' }, 'same-request-id');
+    expect((await workerA.submit(ready)).ok).toBe(true);
+    expect((await workerA.submit(ready)).ok).toBe(true);
     expect((await workerA.submit(workerA.message('arrive', {}))).ok).toBe(true);
     const oneArrived = await owner.snapshot();
+    expect(oneArrived.stations[0].readiness).toBe('READY');
     expect(oneArrived.attendance).toEqual([{ stationId: station.id, invitedCount: 3, arrivedCount: 1 }]);
     expect(oneArrived.staff.find((member) => member.id === sessionB.actorId)?.arrivedAt).toBeNull();
-    expect((await workerB.submit(workerB.message('arrive', {}, 'same-request-id'))).ok).toBe(true);
+    const readyB = workerB.message('ready', { readiness: 'READY' }, 'same-request-id');
+    expect((await workerB.submit(readyB)).ok).toBe(true);
     const bothArrived = await owner.snapshot();
     expect(bothArrived.attendance).toEqual([
       { stationId: station.id, invitedCount: 3, arrivedCount: 2 },
     ]);
     expect(bothArrived.events.filter((event) => event.type === 'staff.arrived')).toHaveLength(2);
+    expect(bothArrived.events.filter((event) => event.type === 'station.readiness')).toHaveLength(1);
     expect(bothArrived.tasks[0].state).toBe('PENDING');
     await workerA.close();
     const anotherTab = await open(activity.id, b);
@@ -151,7 +230,7 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     expect(restored.attendance).toEqual(bothArrived.attendance);
     expect(restored.staff).toEqual(bothArrived.staff);
     const restoredWorker = await open(activity.id, a);
-    expect((await restoredWorker.submit(arrive)).ok).toBe(true);
+    expect((await restoredWorker.submit(ready)).ok).toBe(true);
     expect(
       (await restoredOwner.snapshot()).events.filter((event) => event.type === 'staff.arrived'),
     ).toHaveLength(2);

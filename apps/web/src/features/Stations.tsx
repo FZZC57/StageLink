@@ -43,7 +43,7 @@ function StationInvitations({
         ...Object.fromEntries(response.invitations.map((invite) => [invite.memberId, invite])),
       }));
       setExpanded(response.invitations[0]?.memberId ?? null);
-      setNotice('已新增 ' + response.invitations.length + ' 位工作人员的邀请，请逐人分发。');
+      setNotice('已新增 ' + response.invitations.length + ' 份成员邀请，请逐人分发。');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -59,7 +59,7 @@ function StationInvitations({
       const invite = await api<Invite>(base + '/' + memberId + '/renew', {});
       setInvitations((saved) => ({ ...saved, [memberId]: invite }));
       setExpanded(memberId);
-      setNotice('已补发此人的邀请，工作人员总数不变。旧链接已失效，新设备加入后此人的旧设备退出。');
+      setNotice('已补发此人的邀请，岗位应到人数不变。旧链接已失效，新设备加入后此人的旧设备退出。');
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -115,7 +115,7 @@ function StationInvitations({
         </button>
       </form>
       {members.length === 0 ? (
-        <p className="muted">尚未邀请工作人员。</p>
+        <p className="muted">尚未邀请成员。</p>
       ) : (
         <ul className="member-invitations">
           {members.map((member) => {

@@ -3,7 +3,9 @@ import type { Session } from '@stagelink/contracts';
 import { RoomConnection, phaseLabel } from '../realtime/connection';
 import { FormFeedback } from '../components/FormFeedback';
 import { activityStartTime } from '../components/format';
-import { AttendanceForm, Publish, ReadinessForm, StationsStatus, TaskList } from './Tasks';
+import { AttendanceForm, Publish, ReadinessForm } from './Tasks';
+import { StationOverview } from './StationOverview';
+import { TaskList } from './TaskList';
 import { Stations } from './Stations';
 import { Records } from './Records';
 import './room.css';
@@ -38,7 +40,6 @@ export function Room({
   const manager = session.role === 'manager';
   const station = snapshot?.stations.find((item) => item.id === session.stationId);
   const member = snapshot?.staff.find((item) => item.id === session.actorId);
-  const presenceCurrent = state.phase === 'live';
   const blocked = state.phase !== 'live' || state.action !== 'idle';
   const toolbarFeedback = snapshot && !state.failed && state.action !== 'unknown';
   const deadlineFeedback =
@@ -148,41 +149,9 @@ export function Room({
       ) : view === 'stations' && manager ? (
         <Stations snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
       ) : manager ? (
-        <>
-          <div className="stats" role="group" aria-label="活动现场数据">
-            <div>
-              <span>在线岗位</span>
-              <strong>
-                {presenceCurrent ? snapshot.online.length : '—'}
-                <small> / {snapshot.stations.length}</small>
-              </strong>
-            </div>
-            <div>
-              <span>在线且已准备</span>
-              <strong>
-                {presenceCurrent
-                  ? snapshot.stations.filter(
-                      (item) => item.readiness === 'READY' && snapshot.online.includes(item.id),
-                    ).length
-                  : '—'}
-              </strong>
-            </div>
-            <div>
-              <span>工作人员到岗</span>
-              <strong>
-                {snapshot.attendance.reduce((total, item) => total + item.arrivedCount, 0)}
-                <small>
-                  {' '}
-                  / {snapshot.attendance.reduce((total, item) => total + item.invitedCount, 0)} 人
-                </small>
-              </strong>
-            </div>
-            <div>
-              <span>待确认回执</span>
-              <strong>{snapshot.tasks.filter((task) => task.state === 'PENDING').length}</strong>
-            </div>
-          </div>
-          <div className="columns operations-layout">
+        <div className="columns operations-layout">
+          <StationOverview snapshot={snapshot} onAddStation={() => setView('stations')} />
+          {snapshot.stations.length > 0 && (
             <Publish
               stations={snapshot.stations}
               blocked={blocked}
@@ -191,23 +160,17 @@ export function Room({
               getServerTime={connection.getServerTime}
               deadlineFeedback={deadlineFeedback ? state.feedback : ''}
               clearDeadlineFeedback={connection.clearDeadlineFeedback}
-              onAddStation={() => setView('stations')}
             />
-            <div className="stack">
-              <StationsStatus snapshot={snapshot} presenceCurrent={presenceCurrent} />
-              <TaskList
-                snapshot={snapshot}
-                stationMode={false}
-                blocked={blocked}
-                send={connection.send}
-              />
-            </div>
-          </div>
-        </>
+          )}
+        </div>
       ) : (
         <div className="station-desk">
           {member && <AttendanceForm member={member} blocked={blocked} send={connection.send} />}
-          <TaskList snapshot={snapshot} stationMode blocked={blocked} send={connection.send} />
+          <TaskList
+            tasks={snapshot.tasks}
+            members={snapshot.staff}
+            operator={{ id: session.actorId, blocked, send: connection.send }}
+          />
           {station && (
             <ReadinessForm
               key={station.id + station.readiness + station.note}
