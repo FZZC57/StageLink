@@ -31,7 +31,7 @@ export function Access({
     setError('');
     try {
       const session = joining
-        ? await api<Session>('/join', { token }, 'station')
+        ? await api<Session>('/join', { token, name: data.get('name') }, 'station')
         : await api<Session>(registering ? '/register' : '/login', {
             username,
             password: data.get('password'),
@@ -75,13 +75,13 @@ export function Access({
         <h2>{joining ? '加入执行岗位' : registering ? '注册负责人账号' : '负责人登录'}</h2>
         <p className="muted">
           {joining
-            ? '加入后可报告准备状态、接收指令并提交回执。'
+            ? '每份邀请仅供一人使用。加入后可确认到岗、上报岗位准备情况并接收指令。'
             : registering
               ? '注册后即可创建活动、设置岗位并邀请组员。'
               : '使用负责人账号进入自己的活动工作台。'}
         </p>
         {joining && token === null ? (
-          <p>请打开负责人提供的邀请链接，或扫描岗位二维码。</p>
+          <p>请打开负责人发给本人的邀请链接，或扫描本人二维码。</p>
         ) : (
           <form onSubmit={submit} method="post">
             {!joining && (
@@ -115,6 +115,18 @@ export function Access({
                   {registering && <small id="password-hint">密码长度为 10–200 个字符。</small>}
                 </div>
               </>
+            )}
+            {joining && token && (
+              <label>
+                姓名或称呼
+                <input
+                  name="name"
+                  required
+                  autoComplete="name"
+                  maxLength={80}
+                  placeholder="填写便于负责人识别的称呼"
+                />
+              </label>
             )}
             {joining && !token && (
               <p role="alert" className="feedback error">

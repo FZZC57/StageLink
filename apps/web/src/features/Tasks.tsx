@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Snapshot, Station, Task } from '@stagelink/contracts';
-import { maxPublishStations } from '@stagelink/contracts';
+import type { Snapshot, StaffMember, Station, Task } from '@stagelink/contracts';
+import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
 import { dateTime, readinessLabel, taskLabel } from '../components/format';
 
@@ -80,7 +80,7 @@ export function Publish({
               <legend>目标岗位</legend>
               <div className="selection-summary">
                 <span>已选 {stationIds.length} 个岗位</span>
-                {stations.length <= maxPublishStations && (
+                {stations.length <= MAX_COMMAND_TARGETS && (
                   <button
                     type="button"
                     className="text-button"
@@ -99,9 +99,11 @@ export function Publish({
                   <label key={station.id}>
                     <input
                       type="checkbox"
+                      name="stationIds"
+                      value={station.id}
                       checked={stationIds.includes(station.id)}
                       disabled={
-                        !stationIds.includes(station.id) && stationIds.length >= maxPublishStations
+                        !stationIds.includes(station.id) && stationIds.length >= MAX_COMMAND_TARGETS
                       }
                       onChange={(event) => {
                         const checked = event.currentTarget.checked;
@@ -116,8 +118,8 @@ export function Publish({
                   </label>
                 ))}
               </div>
-              {stations.length > maxPublishStations && (
-                <small>每次最多选择 {maxPublishStations} 个岗位</small>
+              {stations.length > MAX_COMMAND_TARGETS && (
+                <small>每次最多选择 {MAX_COMMAND_TARGETS} 个岗位</small>
               )}
             </fieldset>
           ) : (
@@ -142,7 +144,7 @@ export function Publish({
               disabled={blocked}
               onChange={(event) => setText(event.target.value)}
               maxLength={1000}
-              placeholder="写明需要该岗位完成的现场任务"
+              placeholder="写明需要所选岗位完成的现场任务"
             />
           </label>
           <label>
@@ -189,7 +191,11 @@ export function ReadinessForm({
       >
         <label>
           上报状态
-          <select value={choice} onChange={(e) => setChoice(e.target.value as Station['readiness'])}>
+          <select
+            disabled={blocked}
+            value={choice}
+            onChange={(e) => setChoice(e.target.value as Station['readiness'])}
+          >
             {Object.entries(readinessLabel).map(([key, value]) => (
               <option key={key} value={key}>
                 {value}
@@ -200,13 +206,55 @@ export function ReadinessForm({
         {choice === 'ISSUE' && (
           <label>
             问题说明 <small>可选</small>
-            <textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+            <textarea
+              disabled={blocked}
+              rows={2}
+              maxLength={300}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
           </label>
         )}
         <button disabled={blocked} className="secondary">
           提交准备状态
         </button>
       </form>
+    </section>
+  );
+}
+
+export function AttendanceForm({
+  member,
+  blocked,
+  send,
+}: {
+  member: StaffMember;
+  blocked: boolean;
+  send: SendAction;
+}) {
+  return (
+    <section className="panel personal-attendance">
+      <div className="panel-heading">
+        <h2>我的到岗</h2>
+        <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+          {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+        </span>
+      </div>
+      <p>
+        工作人员：<strong>{member.name}</strong>
+      </p>
+      {member.arrivedAt !== null ? (
+        <p className="muted">到岗时间 {dateTime(member.arrivedAt)}</p>
+      ) : (
+        <button
+          className="primary"
+          disabled={blocked}
+          onClick={() => send({ type: 'arrive', payload: {} })}
+        >
+          确认到岗
+        </button>
+      )}
+      <p className="muted">请本人到场后确认。网络中断不会清除已保存的到岗记录。</p>
     </section>
   );
 }
@@ -325,8 +373,10 @@ export function TaskList({
         <div className="task-list">
           {visible.map((targets) => {
             const first = targets[0];
+            const receipts =
+              filter === 'all' ? targets : targets.filter((task) => task.state === filter);
             return (
-              <article key={first.id} className="task">
+              <article key={first.id} className="task" data-command-id={first.id}>
                 <div className="task-meta">
                   {targets.length > 1 && (
                     <strong>
@@ -339,8 +389,8 @@ export function TaskList({
                 <h3>{first.text}</h3>
                 {first.ackDeadline !== null && <small>接单截止 {dateTime(first.ackDeadline)}</small>}
                 <ul className="task-targets" aria-label="岗位执行进度">
-                  {targets.map((task) => (
-                    <li key={task.stationId}>
+                  {receipts.map((task) => (
+                    <li key={task.stationId} data-station-id={task.stationId}>
                       <div className="task-meta">
                         <strong>{stationNames.get(task.stationId)}</strong>
                         <span className={'pill ' + task.state}>{taskLabel[task.state]}</span>
@@ -381,12 +431,14 @@ export function StationsStatus({
       {snapshot.stations.length === 0 && <p className="empty">还没有岗位。</p>}
       <div className="station-list">
         {snapshot.stations.map((station) => {
+          const attendance = snapshot.attendance.find((item) => item.stationId === station.id);
+          const members = snapshot.staff.filter((member) => member.stationId === station.id);
           const online = snapshot.online.includes(station.id);
           const liveReport = presenceCurrent && online;
           const presenceLabel = !presenceCurrent ? '连接状态待同步' : online ? '终端在线' : '终端离线';
           const reportPrefix = station.readiness === 'NOT_READY' ? '记录状态：' : '上次上报：';
           return (
-            <article className="station-row" key={station.id}>
+            <article className="station-row" key={station.id} data-station-id={station.id}>
               <div>
                 <h3>{station.name}</h3>
                 <small>{presenceLabel}</small>
@@ -396,6 +448,23 @@ export function StationsStatus({
                 {readinessLabel[station.readiness]}
               </span>
               {station.note && <p>{station.note}</p>}
+              <span className="count">
+                到岗 {attendance?.arrivedCount ?? 0} / {attendance?.invitedCount ?? 0} 人
+              </span>
+              {members.length === 0 ? (
+                <p className="muted">尚未邀请工作人员</p>
+              ) : (
+                <ul className="attendance-members">
+                  {members.map((member) => (
+                    <li key={member.id} data-member-id={member.id}>
+                      <span>{member.name || '待加入人员'}</span>
+                      <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+                        {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </article>
           );
         })}

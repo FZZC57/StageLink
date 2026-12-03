@@ -50,8 +50,10 @@ function publish(
   events: BusinessEvent[],
 ): Outcome {
   const { text, ackDeadline } = op.payload;
-  const stationIds = 'stationIds' in op.payload ? op.payload.stationIds : [op.payload.stationId];
-  const stations = stationIds.map((stationId) => requireStation(db, op.activityId, stationId));
+  // 所有岗位先核验，再写入：业务拒绝会保存为请求结果，不能留下部分分发。
+  const stations = targetIds(op.payload).map((stationId) =>
+    requireStation(db, op.activityId, stationId),
+  );
   if (ackDeadline != null && ackDeadline <= now)
     throw new DomainError('DEADLINE_PASSED', '请设置将来的接单截止时间');
   const id = randomUUID();
@@ -198,6 +200,32 @@ function change(
   }
   if (session.role !== 'station' || !session.stationId) throw forbidden();
   const station = requireStation(db, op.activityId, session.stationId);
+  if (op.type === 'arrive') {
+    const member = db.one<{ name: string; arrivedAt: number | null }>(
+      'SELECT name,arrived_at AS arrivedAt FROM station_members WHERE id=? AND station_id=?',
+      session.actorId,
+      station.id,
+    );
+    if (!member) throw forbidden();
+    if (member.arrivedAt === null) {
+      db.run(
+        'UPDATE station_members SET arrived_at=? WHERE id=? AND arrived_at IS NULL',
+        now,
+        session.actorId,
+      );
+      events.push(
+        recordEvent(
+          db,
+          op.activityId,
+          station.id,
+          'staff.arrived',
+          member.name + ' 确认到岗 · ' + station.name,
+          now,
+        ),
+      );
+    }
+    return { ok: true };
+  }
   return op.type === 'ready'
     ? reportReadiness(db, op, station, now, events)
     : recordReceipt(db, op, station, now, events);
@@ -207,19 +235,30 @@ function operationKey(activityId: string, session: Session, requestId: string) {
   return [activityId, session.role + '/' + session.actorId, requestId];
 }
 
-function operationFingerprint(op: Operation) {
-  let payload: object = op.payload;
-  if (op.type === 'publish' && 'stationIds' in op.payload) {
-    const { stationIds, ...instruction } = op.payload;
-    // 单岗位沿用 v1 指纹，升级前已提交而尚未收到回复的指令仍可核实。
-    payload =
-      stationIds.length === 1
-        ? { ...instruction, stationId: stationIds[0] }
-        : { ...instruction, stationIds: [...stationIds].sort() };
-  }
+type PublishPayload = Extract<Operation, { type: 'publish' }>['payload'];
+
+function targetIds(payload: PublishPayload) {
+  return ('stationIds' in payload ? [...payload.stationIds] : [payload.stationId]).sort();
+}
+
+function fingerprint(type: Operation['type'], payload: Operation['payload']) {
   return createHash('sha256')
-    .update(JSON.stringify([op.type, Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))]))
+    .update(JSON.stringify([type, Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))]))
     .digest('hex');
+}
+
+function requestFingerprints(op: Operation) {
+  if (op.type !== 'publish') return [fingerprint(op.type, op.payload)];
+  const stationIds = targetIds(op.payload);
+  const payload = {
+    ...(stationIds.length === 1 ? { stationId: stationIds[0] } : { stationIds }),
+    text: op.payload.text,
+  };
+  const ackDeadline = op.payload.ackDeadline ?? null;
+  const current = fingerprint(op.type, { ...payload, ackDeadline });
+  // v0.1 会区分缺省期限与 null。读取旧库时接受两种旧表示，保留原请求的重试能力。
+  if (ackDeadline === null) return [current, fingerprint(op.type, payload)];
+  return [current];
 }
 
 export function lookupOutcome(db: Store, activityId: string, session: Session, requestId: string) {
@@ -237,14 +276,14 @@ export function applyOperation(db: Store, op: Operation, session: Session, clock
     requireActivity(db, session, op.activityId);
     const now = clock();
     const params = operationKey(op.activityId, session, op.requestId);
-    const fingerprint = operationFingerprint(op);
+    const fingerprints = requestFingerprints(op);
     const previous = db.one<{ fingerprint: string; result: string }>(
       'SELECT fingerprint,result FROM requests WHERE activity_id=? AND actor=? AND request_id=?',
       ...params,
     );
     const events: BusinessEvent[] = [];
     if (previous) {
-      if (previous.fingerprint !== fingerprint)
+      if (!fingerprints.includes(previous.fingerprint))
         throw new DomainError('IDEMPOTENCY_CONFLICT', '请求编号已用于其他内容', 409);
       return { result: JSON.parse(previous.result) as Outcome, events };
     }
@@ -255,7 +294,7 @@ export function applyOperation(db: Store, op: Operation, session: Session, clock
       if (!(error instanceof DomainError)) throw error;
       result = { ok: false, code: error.code, message: error.message };
     }
-    db.run('INSERT INTO requests VALUES(?,?,?,?,?)', ...params, fingerprint, JSON.stringify(result));
+    db.run('INSERT INTO requests VALUES(?,?,?,?,?)', ...params, fingerprints[0], JSON.stringify(result));
     return { result, events };
   });
 }

@@ -6,7 +6,6 @@ const name = z.string().trim().min(1).max(80);
 const description = z.string().trim().max(400);
 export const readinessSchema = z.enum(['NOT_READY', 'READY', 'ISSUE']);
 export const taskStateSchema = z.enum(['PENDING', 'ACKNOWLEDGED', 'BLOCKED', 'COMPLETED', 'EXPIRED']);
-export const maxPublishStations = 50;
 
 export const activityInputSchema = z
   .object({
@@ -24,7 +23,13 @@ export const registerSchema = z
 export const loginSchema = z
   .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
   .strict();
-export const joinSchema = z.object({ token: z.string().min(1).max(256) }).strict();
+export const joinSchema = z
+  .object({ token: z.string().min(1).max(256), name: name.optional() })
+  .strict();
+export const MAX_STAFF_INVITATIONS = 100;
+export const staffInvitationInputSchema = z
+  .object({ count: z.number().int().min(1).max(MAX_STAFF_INVITATIONS) })
+  .strict();
 
 export const activitySchema = activityInputSchema.extend({ id });
 export const stationSchema = stationInputSchema.extend({
@@ -51,24 +56,42 @@ export const sessionSchema = z.object({
   activityId: id.nullable(),
   stationId: id.nullable(),
 });
+export const staffMemberSchema = z.object({
+  id,
+  stationId: id,
+  name: z.string(),
+  invitedAt: timestamp,
+  arrivedAt: timestamp.nullable(),
+  inviteExpiresAt: timestamp.nullable(),
+});
+export const stationAttendanceSchema = z.object({
+  stationId: id,
+  invitedCount: timestamp,
+  arrivedCount: timestamp,
+});
 
 const envelope = z.object({ protocolVersion: z.literal(1), requestId: id, activityId: id });
 const commandTarget = z.object({ commandId: id }).strict();
-const instruction = z.object({
+export const MAX_COMMAND_TARGETS = 50;
+const publishFields = {
   text: z.string().trim().min(1).max(1000),
   ackDeadline: timestamp.nullable().optional(),
-});
-const targetIds = z
-  .array(id)
-  .min(1)
-  .max(maxPublishStations)
-  .refine((ids) => new Set(ids).size === ids.length);
+};
 const publish = envelope
   .extend({
     type: z.literal('publish'),
     payload: z.union([
-      instruction.extend({ stationId: id }).strict(),
-      instruction.extend({ stationIds: targetIds }).strict(),
+      z.object({ ...publishFields, stationId: id }).strict(),
+      z
+        .object({
+          ...publishFields,
+          stationIds: z
+            .array(id)
+            .min(1)
+            .max(MAX_COMMAND_TARGETS)
+            .refine((ids) => new Set(ids).size === ids.length, '目标岗位不能重复'),
+        })
+        .strict(),
     ]),
   })
   .strict();
@@ -85,6 +108,7 @@ const ready = envelope
   .strict();
 const ack = envelope.extend({ type: z.literal('ack'), payload: commandTarget }).strict();
 const complete = envelope.extend({ type: z.literal('complete'), payload: commandTarget }).strict();
+const arrive = envelope.extend({ type: z.literal('arrive'), payload: z.object({}).strict() }).strict();
 const reportIssue = envelope
   .extend({
     type: z.literal('reportIssue'),
@@ -98,6 +122,7 @@ export const operationSchema = z.discriminatedUnion('type', [
   ready,
   ack,
   complete,
+  arrive,
   reportIssue,
   resume,
 ]);
@@ -120,6 +145,8 @@ export const snapshotSchema = z.object({
   events: z.array(businessEventSchema),
   throughSeq: timestamp,
   online: z.array(id),
+  attendance: z.array(stationAttendanceSchema).default([]),
+  staff: z.array(staffMemberSchema).default([]),
 });
 export const resultSchema = z.object({
   type: z.literal('result'),
@@ -141,6 +168,8 @@ export type Task = z.infer<typeof taskSchema>;
 export type Readiness = z.infer<typeof readinessSchema>;
 export type TaskState = z.infer<typeof taskStateSchema>;
 export type Session = z.infer<typeof sessionSchema>;
+export type StaffMember = z.infer<typeof staffMemberSchema>;
+export type StationAttendance = z.infer<typeof stationAttendanceSchema>;
 export type Operation = z.infer<typeof operationSchema>;
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type ServerMessage = z.infer<typeof serverMessageSchema>;

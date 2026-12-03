@@ -420,19 +420,33 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     }
   });
 
-  it('重新生成邀请后旧链接和接替后的旧会话失效，到期链接不能使用', async () => {
-    const activity = await service.activity('设施巡查', '社团活动');
-    const station = await service.station(activity.id, '器材');
-    const path = '/api/activities/' + activity.id + '/stations/' + station.id + '/invite';
+  it('补发同一人员使旧链接失效，兑换仅替换本人会话；同岗其他人保留，到期链接不能使用', async () => {
+    const activity = await service.activity('虚构设施巡查', '虚构课程测试');
+    const station = await service.station(activity.id, '虚构器材岗');
+    const path = '/api/activities/' + activity.id + '/stations/' + station.id + '/invitations';
+    const created = await service.json<{ invitations: { memberId: string; url: string }[] }>(
+      path,
+      { count: 1 },
+      service.owner,
+    );
+    const memberId = created.invitations[0].memberId;
+    const oldToken = new URLSearchParams(new URL(created.invitations[0].url).hash.slice(1)).get('token');
     async function replace() {
-      const invite = await service.json<{ url: string; expiresAt: number }>(path, {}, service.owner);
+      const invite = await service.json<{ url: string; expiresAt: number }>(
+        path + '/' + memberId + '/renew',
+        {},
+        service.owner,
+      );
       return {
         token: new URLSearchParams(new URL(invite.url).hash.slice(1)).get('token'),
         expiresAt: invite.expiresAt,
       };
     }
     const invite = await replace();
-    expect((await service.http('/api/join', { token: station.token })).ok).toBe(false);
+    expect((await service.http('/api/join', { token: oldToken })).ok).toBe(false);
+    // 新增人员邀请不会替换整岗；最初那份邀请仍可供另一位虚构人员加入。
+    const colleagueCookie = await station.join();
+    const colleague = await open(activity.id, colleagueCookie);
     const join = await service.http('/api/join', { token: invite.token });
     expect(join.ok).toBe(true);
     const cookie = join.headers.get('set-cookie')!.split(';')[0];
@@ -440,9 +454,14 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     const worker = await open(activity.id, cookie);
     const closed = new Promise<number>((resolve) => worker.socket.once('close', resolve));
     const second = await replace();
+    expect((await service.http('/api/session', undefined, cookie)).status).toBe(200);
     expect((await service.http('/api/join', { token: second.token })).ok).toBe(true);
     expect(await closed).toBe(1008);
     expect((await service.http('/api/session', undefined, cookie)).status).toBe(401);
+    expect((await service.http('/api/session', undefined, colleagueCookie)).status).toBe(200);
+    expect((await colleague.snapshot()).attendance).toEqual([
+      { stationId: station.id, invitedCount: 2, arrivedCount: 0 },
+    ]);
     const expired = await replace();
     service.at(expired.expiresAt);
     expect((await service.http('/api/join', { token: expired.token })).ok).toBe(false);

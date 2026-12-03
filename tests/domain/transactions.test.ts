@@ -195,6 +195,62 @@ it('旧库升级后保留单岗回执及原请求结果，仍可继续完成', (
   ]);
 });
 
+it.each(['困难回执', '人员到岗'])('从已有%s记录的 v2 数据库升级并再次打开', (edition) => {
+  const file = join(directory, 'existing-v2.sqlite');
+  const previous = new Database(file);
+  const withStaff = edition === '人员到岗';
+  try {
+    previous.exec(migrations[0]);
+    previous.exec(`
+      INSERT INTO users VALUES('owner','虚构负责人','fixture');
+      INSERT INTO activities VALUES('event','owner','虚构运动会','','','','',3);
+      INSERT INTO stations VALUES('desk','event','虚构检录岗','','READY','');
+      INSERT INTO sessions VALUES('fixture-hash',NULL,'desk',9000);
+      INSERT INTO commands VALUES('task','event','虚构器材核对',NULL,10);
+      INSERT INTO command_targets VALUES('event','task','desk','ACKNOWLEDGED',20,NULL);
+    `);
+    previous.exec(migrations[withStaff ? 2 : 1]);
+    previous.pragma('user_version = 2');
+    if (withStaff) {
+      previous.exec("UPDATE station_members SET name='虚构小林',arrived_at=25 WHERE id='desk'");
+    } else {
+      previous.exec("UPDATE command_targets SET status='BLOCKED',issue_note='虚构器材短缺'");
+    }
+  } finally {
+    previous.close();
+  }
+  db.close();
+  for (let open = 0; open < 2; open++) {
+    db = new Store(file);
+    expect(db.connection.pragma('user_version', { simple: true })).toBe(migrations.length);
+    expect(db.connection.pragma('foreign_key_check')).toEqual([]);
+    expect(
+      db.one('SELECT member_id,expires_at FROM sessions WHERE token_hash=?', 'fixture-hash'),
+    ).toEqual({
+      member_id: 'desk',
+      expires_at: 9000,
+    });
+    const view = snapshot(db, 'event', owner, []);
+    expect(view.throughSeq).toBe(3);
+    expect(view.tasks).toMatchObject([
+      {
+        id: 'task',
+        acknowledgedAt: 20,
+        state: withStaff ? 'ACKNOWLEDGED' : 'BLOCKED',
+        issueNote: withStaff ? '' : '虚构器材短缺',
+      },
+    ]);
+    expect(view.staff).toMatchObject([
+      {
+        id: 'desk',
+        name: withStaff ? '虚构小林' : '原岗位人员',
+        arrivedAt: withStaff ? 25 : null,
+      },
+    ]);
+    db.close();
+  }
+});
+
 it('重复打开数据库保留已有行，拒绝用旧程序打开未来的迁移版本', () => {
   const version = db.connection.pragma('user_version', { simple: true });
   const activity = createActivity(db, owner, activityInput, 10);

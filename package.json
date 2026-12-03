@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "concurrently --kill-others --names api,web \"npm run dev -w @stagelink/server\" \"npm run dev -w @stagelink/web\"",
     "start": "node apps/server/dist/index.js",
+    "start:lan": "node apps/server/dist/lan.js",
     "build": "npm run typecheck && node scripts/build-server.mjs && npm run build -w @stagelink/web",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

@@ -5,6 +5,7 @@ import {
   loginSchema,
   sessionSchema,
   stationInputSchema,
+  staffInvitationInputSchema,
   type Session,
 } from '@stagelink/contracts';
 import { DomainError, forbidden, unauthorized } from '../domain/errors.js';
@@ -17,11 +18,11 @@ import {
   findSession,
   join,
   login,
-  newInvite,
   registerManager,
   resolveSession,
   revokeSessions,
 } from './auth.js';
+import { createInvitations, renewInvitation } from './staff.js';
 import {
   createActivity,
   createStation,
@@ -173,17 +174,20 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
   });
   app.post('/api/join', async (req, reply) => {
     limit(req.ip, 'join');
-    const { token } = readBody(joinSchema, req.body);
+    const { token, name } = readBody(joinSchema, req.body);
     const time = now();
     const previous = existingCredentials(req, 'station', time);
-    const secret = join(
+    const joined = join(
       db,
       token,
       time,
       config.sessionTtlMs,
+      name,
       previous.map(({ hash }) => hash),
     );
-    return establish(reply, secret, previous);
+    const member = establish(reply, joined.secret, previous);
+    hub.publish([joined.event]);
+    return member;
   });
   app.post('/api/logout', async (req, reply) => {
     const time = now();
@@ -222,16 +226,66 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     hub.publish([event]);
     return reply.code(201).send(station);
   });
-  app.post<{ Params: { id: string; sid: string } }>(
-    '/api/activities/:id/stations/:sid/invite',
+  type StationParams = { id: string; sid: string };
+  function authorizeInvitations(req: FastifyRequest<{ Params: StationParams }>) {
+    const owner = session(req);
+    requireManager(owner);
+    requireActivity(db, owner, req.params.id);
+    requireStation(db, req.params.id, req.params.sid);
+  }
+  function invitationView(invitation: {
+    memberId: string;
+    name: string;
+    token: string;
+    expiresAt: number;
+  }) {
+    const { token, ...details } = invitation;
+    return { ...details, url: config.publicBaseUrl + '/join#token=' + token };
+  }
+  app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/invite', async (req) => {
+    authorizeInvitations(req);
+    const time = now();
+    const created = createInvitations(
+      db,
+      req.params.id,
+      req.params.sid,
+      1,
+      time,
+      time + config.inviteTtlMs,
+    );
+    hub.publish(created.events);
+    return invitationView(created.invitations[0]);
+  });
+  app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/invitations', async (req) => {
+    authorizeInvitations(req);
+    const { count } = readBody(staffInvitationInputSchema, req.body);
+    const time = now();
+    const created = createInvitations(
+      db,
+      req.params.id,
+      req.params.sid,
+      count,
+      time,
+      time + config.inviteTtlMs,
+    );
+    hub.publish(created.events);
+    return { invitations: created.invitations.map(invitationView) };
+  });
+  app.post<{ Params: StationParams & { memberId: string } }>(
+    '/api/activities/:id/stations/:sid/invitations/:memberId/renew',
     async (req) => {
-      const owner = session(req);
-      requireManager(owner);
-      requireActivity(db, owner, req.params.id);
-      requireStation(db, req.params.id, req.params.sid);
-      const expiresAt = now() + config.inviteTtlMs;
-      const token = newInvite(db, req.params.sid, expiresAt);
-      return { url: config.publicBaseUrl + '/join#token=' + token, expiresAt };
+      authorizeInvitations(req);
+      const time = now();
+      const renewed = renewInvitation(
+        db,
+        req.params.id,
+        req.params.sid,
+        req.params.memberId,
+        time,
+        time + config.inviteTtlMs,
+      );
+      hub.publish(renewed.events);
+      return invitationView(renewed.invitation);
     },
   );
   app.get<{ Params: { id: string } }>('/api/activities/:id/snapshot', async (req) => {
@@ -252,7 +306,6 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       const cursor = req.query.beforeSeq === undefined ? undefined : Number(req.query.beforeSeq);
       if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 1))
         throw new DomainError('INVALID_INPUT', '记录游标无效');
-      requireActivity(db, member, req.params.id);
       hub.expire(req.params.id);
       return listEvents(db, req.params.id, member, cursor);
     },

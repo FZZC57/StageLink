@@ -41,6 +41,7 @@ function actionLabel(operation: Operation) {
   if (operation.type === 'publish') return '发布「' + operation.payload.text + '」';
   const labels = {
     ready: '上报准备状态',
+    arrive: '确认到岗',
     ack: '确认收到指令',
     complete: '报告完成',
     reportIssue: '报告困难',

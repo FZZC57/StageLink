@@ -13,17 +13,23 @@ export class Store {
     this.connection = new Database(path);
     this.connection.pragma('foreign_keys = ON');
     this.connection.pragma('journal_mode = WAL');
-    const version = this.connection.pragma('user_version', { simple: true }) as number;
-    if (version > migrations.length) {
-      this.connection.close();
-      throw new Error('数据库版本高于当前程序');
-    }
-    migrations.slice(version).forEach((sql, i) => {
+    try {
       this.write(() => {
-        this.connection.exec(sql);
-        this.connection.pragma('user_version = ' + (version + i + 1));
+        const version = this.connection.pragma('user_version', { simple: true }) as number;
+        if (version > migrations.length) throw new Error('数据库版本高于当前程序');
+        for (let index = version; index < migrations.length; index++) {
+          // 两个已使用的 v2 分别加入了人员邀请和受阻回执，升级到 v3 时补上另一项。
+          const staffVersion =
+            index === 2 &&
+            this.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='station_members'");
+          this.connection.exec(migrations[staffVersion ? 1 : index]);
+          this.connection.pragma('user_version = ' + (index + 1));
+        }
       });
-    });
+    } catch (error) {
+      this.connection.close();
+      throw error;
+    }
   }
 
   one<T>(sql: string, ...params: Value[]): T | undefined {
