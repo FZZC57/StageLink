@@ -735,6 +735,51 @@ a {
 .invite-result.local-invite {
   grid-template-columns: minmax(0, 1fr);
 }
+.invitation-count {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 14px;
+}
+.invitation-count label {
+  max-width: 150px;
+}
+.member-invitations,
+.attendance-members {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+.member-invitations > li {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.member-heading,
+.attendance-members li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.member-invitations .button-row {
+  margin-top: 8px;
+}
+.invitation-expired {
+  color: #803721;
+}
+.attendance-members {
+  grid-column: 1/-1;
+}
+.attendance-members li {
+  padding-block: 5px;
+  font-size: 14px;
+}
+.personal-attendance > p,
+.personal-attendance > button {
+  margin-top: 12px;
+}
 .invite-result label,
 .invite-result button {
   margin-top: 8px;

@@ -234,11 +234,13 @@ export class RoomConnection {
     const label =
       this.pending?.type === 'publish'
         ? '发布「' + this.pending.payload.text + '」'
-        : this.pending?.type === 'ready'
-          ? '上报准备状态'
-          : this.pending?.type === 'ack'
-            ? '确认收到指令'
-            : '报告完成';
+        : this.pending?.type === 'arrive'
+          ? '确认到岗'
+          : this.pending?.type === 'ready'
+            ? '上报准备状态'
+            : this.pending?.type === 'ack'
+              ? '确认收到指令'
+              : '报告完成';
     this.update({ action: 'unknown', feedback: label + '的结果待核实。', failed: true });
     if (this.state.phase === 'live') void this.verifyResult();
   }

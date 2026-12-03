@@ -3,7 +3,7 @@ import type { Session } from '@stagelink/contracts';
 import { RoomConnection, phaseLabel } from '../realtime/connection';
 import { FormFeedback } from '../components/FormFeedback';
 import { dateTime } from '../components/format';
-import { Publish, ReadinessForm, StationsStatus, TaskList } from './Tasks';
+import { AttendanceForm, Publish, StationsStatus, TaskList } from './Tasks';
 import { Stations } from './Stations';
 import { Records } from './Records';
 
@@ -28,6 +28,7 @@ export function Room({
   const snapshot = state.snapshot;
   const manager = session.role === 'manager';
   const station = snapshot?.stations.find((item) => item.id === session.stationId);
+  const member = snapshot?.staff.find((item) => item.id === session.actorId);
   const blocked = state.phase !== 'live' || state.action !== 'idle';
   return (
     <main className={'workspace ' + (manager ? '' : 'station-workspace')}>
@@ -85,7 +86,9 @@ export function Room({
       )}
       {state.phase === 'unauthorized' && (
         <p role="alert" className="feedback error">
-          当前会话已失效，请退出后重新登录或使用新的岗位链接。
+          {manager
+            ? '当前会话已失效，请退出后重新登录。'
+            : '当前会话已失效，请向负责人索取本人新的人员邀请链接。'}
         </p>
       )}
       {state.phase === 'offline' && (
@@ -123,15 +126,21 @@ export function Room({
         <>
           <div className="stats">
             <div>
-              <span>终端在线</span>
+              <span>在线岗位</span>
               <strong>
                 {snapshot.online.length}
                 <small> / {snapshot.stations.length}</small>
               </strong>
             </div>
             <div>
-              <span>已准备岗位</span>
-              <strong>{snapshot.stations.filter((item) => item.readiness === 'READY').length}</strong>
+              <span>工作人员到岗</span>
+              <strong>
+                {snapshot.attendance.reduce((total, item) => total + item.arrivedCount, 0)}
+                <small>
+                  {' '}
+                  / {snapshot.attendance.reduce((total, item) => total + item.invitedCount, 0)} 人
+                </small>
+              </strong>
             </div>
             <div>
               <span>待确认回执</span>
@@ -158,14 +167,7 @@ export function Room({
         </>
       ) : (
         <div className="stack">
-          {station && (
-            <ReadinessForm
-              key={station.id + station.readiness + station.note}
-              station={station}
-              blocked={blocked}
-              send={connection.send}
-            />
-          )}
+          {member && <AttendanceForm member={member} blocked={blocked} send={connection.send} />}
           <TaskList snapshot={snapshot} stationMode blocked={blocked} send={connection.send} />
         </div>
       )}

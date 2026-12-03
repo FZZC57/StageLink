@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { startService } from '../fixtures/service.js';
 
-test('负责人创建活动和岗位，手机端准备、确认、刷新后报告完成', async ({ browser }) => {
+test('负责人邀请人员，手机端到岗、确认任务、刷新后报告完成', async ({ browser }) => {
   const service = await startService();
   const desktop = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const phone = await browser.newContext({
@@ -26,19 +26,22 @@ test('负责人创建活动和岗位，手机端准备、确认、刷新后报�
     await manager.getByRole('button', { name: '岗位与邀请' }).click();
     await manager.getByLabel('岗位名称').fill('签到');
     await manager.getByRole('button', { name: '添加岗位' }).click();
-    await manager.getByRole('button', { name: '生成加入链接' }).click();
+    await manager.getByRole('button', { name: '生成人员邀请' }).click();
     await expect(manager.getByRole('alert')).toContainText('当前邀请仅本机可用');
     await expect(manager.getByRole('alert')).toContainText('npm run start:lan');
-    await expect(manager.getByAltText('签到加入二维码')).toHaveCount(0);
+    await expect(manager.locator('.invite-result img')).toHaveCount(0);
     const invite = await manager.getByLabel('本机加入链接', { exact: true }).inputValue();
     expect(new URL(invite).origin).toBe(service.origin);
     await worker.goto(invite);
+    await worker.getByLabel('姓名或称呼').fill('虚构小林');
     await worker.getByRole('button', { name: '加入岗位' }).click();
     await expect(worker.getByRole('heading', { name: '签到', exact: true })).toBeVisible();
-    await worker.getByLabel('上报状态').selectOption('READY');
-    await worker.getByRole('button', { name: '提交准备状态' }).click();
+    await worker.getByRole('button', { name: '确认到岗' }).click();
+    await expect(worker.locator('.personal-attendance')).toContainText('已到岗');
     await manager.getByRole('button', { name: '现场总览' }).click();
-    await expect(manager.getByText('已准备', { exact: true })).toBeVisible();
+    await expect(
+      manager.locator('.stats > div').filter({ hasText: '工作人员到岗' }).locator('strong'),
+    ).toHaveText(/1\s*\/\s*1\s*人/);
     await manager.getByRole('checkbox', { name: '签到', exact: true }).check();
     await manager.getByLabel('指令内容').fill(taskText);
     await manager.getByRole('button', { name: '发布指令' }).click();
@@ -83,9 +86,11 @@ test('邀请二维码区分本机回环地址与可分享地址', async ({ page 
   try {
     const activity = await service.activity('虚构邀请地址演练', '课程测试');
     await service.station(activity.id, '虚构入口岗');
-    await page.route('**/api/activities/*/stations/*/invite', (route) =>
+    await page.route('**/api/activities/*/stations/*/invitations/*/renew', (route) =>
       route.fulfill({
         json: {
+          memberId: new URL(route.request().url()).pathname.split('/').at(-2),
+          name: '虚构入口人员',
           url: inviteOrigin + '/join#token=fictional-display-only',
           expiresAt: Date.now() + 30 * 60 * 1000,
         },
@@ -97,19 +102,19 @@ test('邀请二维码区分本机回环地址与可分享地址', async ({ page 
     await page.getByRole('button', { name: '登录工作台' }).click();
     await page.getByRole('button', { name: '虚构邀请地址演练' }).click();
     await page.getByRole('button', { name: '岗位与邀请' }).click();
-    for (const [index, item] of cases.entries()) {
+    for (const item of cases) {
       inviteOrigin = item.origin;
-      await page.getByRole('button', { name: index === 0 ? '生成加入链接' : '重新生成' }).click();
+      await page.getByRole('button', { name: '补发加入链接' }).click();
       const linkLabel = item.localOnly ? '本机加入链接' : '加入链接';
       await expect(page.getByLabel(linkLabel, { exact: true })).toHaveValue(
         item.origin + '/join#token=fictional-display-only',
       );
-      const qr = page.getByAltText('虚构入口岗加入二维码');
+      const qr = page.getByAltText('虚构入口人员加入二维码');
       if (item.localOnly) {
         await expect(qr).toHaveCount(0);
         await expect(page.getByRole('alert')).toContainText('当前邀请仅本机可用');
         await expect(page.getByRole('alert')).toContainText('npm run start:lan');
-        await expect(page.getByRole('alert')).toContainText('手机访问地址登录，重新生成邀请');
+        await expect(page.getByRole('alert')).toContainText('手机访问地址登录，为此人补发邀请');
         await expect(page.getByRole('button', { name: '复制本机链接', exact: true })).toBeVisible();
       } else {
         await expect(qr).toBeVisible();
@@ -119,6 +124,112 @@ test('邀请二维码区分本机回环地址与可分享地址', async ({ page 
       }
     }
   } finally {
+    await service.close();
+  }
+});
+
+test('同岗三人独立到岗，刷新和补发不增加人数、不影响同岗别人', async ({ browser }) => {
+  const service = await startService();
+  const desktop = await browser.newContext();
+  const phones = await Promise.all(
+    Array.from({ length: 3 }, () =>
+      browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+      }),
+    ),
+  );
+  const manager = await desktop.newPage();
+  const [workerA, workerB, replacement] = await Promise.all(phones.map((phone) => phone.newPage()));
+  const pageErrors: string[] = [];
+  for (const page of [manager, workerA, workerB, replacement]) {
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+  }
+  try {
+    const activity = await service.activity('虚构人员到岗演练', '课程测试');
+    const stationPath = '/api/activities/' + activity.id + '/stations';
+    const checkIn = await service.json<{ id: string }>(
+      stationPath,
+      { name: '虚构签到岗' },
+      service.owner,
+    );
+    const guide = await service.json<{ id: string }>(stationPath, { name: '虚构引导岗' }, service.owner);
+    await manager.goto(service.origin);
+    await manager.getByLabel('用户名').fill(service.username);
+    await manager.getByLabel('密码').fill(service.password);
+    await manager.getByRole('button', { name: '登录工作台' }).click();
+    await manager.getByRole('button', { name: '虚构人员到岗演练' }).click();
+    await manager.getByRole('button', { name: '岗位与邀请' }).click();
+    const checkInInvitations = manager.locator('.invite-row[data-station-id="' + checkIn.id + '"]');
+    const guideInvitations = manager.locator('.invite-row[data-station-id="' + guide.id + '"]');
+    await checkInInvitations.getByLabel('本次邀请人数').fill('3');
+    await checkInInvitations.getByRole('button', { name: '生成人员邀请' }).click();
+    await expect(checkInInvitations.locator('[data-member-id]')).toHaveCount(3);
+    const memberIds = await checkInInvitations
+      .locator('[data-member-id]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-member-id')!));
+    const invitations: string[] = [];
+    for (const memberId of memberIds) {
+      const row = checkInInvitations.locator('[data-member-id="' + memberId + '"]');
+      const show = row.getByRole('button', { name: '查看加入链接' });
+      if (await show.count()) await show.click();
+      invitations.push(await row.getByLabel('本机加入链接', { exact: true }).inputValue());
+    }
+    expect(new Set(invitations).size).toBe(3);
+    await guideInvitations.getByRole('button', { name: '生成人员邀请' }).click();
+    await expect(guideInvitations.locator('[data-member-id]')).toHaveCount(1);
+    await manager.getByRole('button', { name: '现场总览' }).click();
+    const attendanceTotal = manager
+      .locator('.stats > div')
+      .filter({ hasText: '工作人员到岗' })
+      .locator('strong');
+    const checkInStatus = manager.locator('.station-row[data-station-id="' + checkIn.id + '"]');
+    const guideStatus = manager.locator('.station-row[data-station-id="' + guide.id + '"]');
+    await expect(attendanceTotal).toHaveText(/0\s*\/\s*4\s*人/);
+    for (const [page, invitation, name] of [
+      [workerA, invitations[0], '虚构小林'],
+      [workerB, invitations[1], '虚构小周'],
+    ] as const) {
+      await page.goto(invitation);
+      await page.getByLabel('姓名或称呼').fill(name);
+      await page.getByRole('button', { name: '加入岗位' }).click();
+      await expect(page.locator('.personal-attendance')).toContainText(name);
+      await page.getByRole('button', { name: '确认到岗' }).click();
+      await expect(page.locator('.personal-attendance')).toContainText('已到岗');
+    }
+    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
+    await expect(checkInStatus).toContainText('到岗 2 / 3 人');
+    await expect(guideStatus).toContainText('到岗 0 / 1 人');
+    await expect(checkInStatus.locator('li').filter({ hasText: '虚构小林' })).toContainText('已到岗');
+    await expect(checkInStatus.locator('li').filter({ hasText: '虚构小周' })).toContainText('已到岗');
+    await workerB.reload();
+    await expect(workerB.locator('.personal-attendance')).toContainText('已到岗');
+    await manager.reload();
+    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
+    await manager.getByRole('button', { name: '岗位与邀请' }).click();
+    const firstMember = checkInInvitations.locator('[data-member-id="' + memberIds[0] + '"]');
+    await firstMember.getByRole('button', { name: '补发加入链接' }).click();
+    const renewed = await firstMember.getByLabel('本机加入链接', { exact: true }).inputValue();
+    expect(renewed).not.toBe(invitations[0]);
+    await expect(checkInInvitations.locator('[data-member-id]')).toHaveCount(3);
+    await expect(checkInInvitations).toContainText('到岗 2 / 3 人');
+    await expect(workerA.locator('.connection')).toContainText('已连接');
+    await expect(workerB.locator('.connection')).toContainText('已连接');
+    await replacement.goto(renewed);
+    await replacement.getByLabel('姓名或称呼').fill('虚构小林');
+    await replacement.getByRole('button', { name: '加入岗位' }).click();
+    await expect(replacement.locator('.personal-attendance')).toContainText('已到岗');
+    await expect(workerA.locator('.connection')).toContainText('会话已失效');
+    await workerB.reload();
+    await expect(workerB.locator('.personal-attendance')).toContainText('虚构小周');
+    await expect(workerB.locator('.connection')).toContainText('已连接');
+    await manager.getByRole('button', { name: '现场总览' }).click();
+    await expect(attendanceTotal).toHaveText(/2\s*\/\s*4\s*人/);
+    await expect(checkInStatus).toContainText('到岗 2 / 3 人');
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await Promise.all([desktop.close(), ...phones.map((phone) => phone.close())]);
     await service.close();
   }
 });
@@ -158,6 +269,7 @@ test('多岗位发令保留同一指令的独立回执，刷新后仍按岗位�
       [guideWorker, guide.url],
     ] as const) {
       await page.goto(invitation);
+      await page.getByLabel('姓名或称呼').fill(page === checkInWorker ? '虚构签到员' : '虚构引导员');
       await page.getByRole('button', { name: '加入岗位' }).click();
       await expect(page.getByRole('status')).toContainText('已连接');
     }

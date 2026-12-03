@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import QRCode from 'qrcode';
 import type { Snapshot, Station } from '@stagelink/contracts';
+import { MAX_STAFF_INVITATIONS } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 import { dateTime } from '../components/format';
 
-type Invite = { url: string; expiresAt: number };
+type Invite = { memberId: string; name: string; url: string; expiresAt: number };
+type StaffMember = Snapshot['staff'][number];
 
 function isLoopbackInvite(url: string) {
   const hostname = new URL(url).hostname
@@ -21,26 +23,19 @@ function isLoopbackInvite(url: string) {
   );
 }
 
-function Invitation({
-  activityId,
-  station,
-  blocked,
-}: {
-  activityId: string;
-  station: Station;
-  blocked: boolean;
-}) {
-  const [invite, setInvite] = useState<Invite | null>(null);
+function InvitationLink({ invite }: { invite: Invite }) {
   const [qr, setQr] = useState('');
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const link = useRef<HTMLInputElement>(null);
-  const localOnly = invite !== null && isLoopbackInvite(invite.url);
+  const localOnly = isLoopbackInvite(invite.url);
+  const expired = invite.expiresAt <= Date.now();
   useEffect(() => {
     let active = true;
     setQr('');
-    if (invite && !localOnly)
+    setError('');
+    setNotice('');
+    if (!localOnly && !expired)
       void QRCode.toDataURL(invite.url, { width: 224, margin: 4, errorCorrectionLevel: 'M' })
         .then((value) => {
           if (active) setQr(value);
@@ -51,73 +46,189 @@ function Invitation({
     return () => {
       active = false;
     };
-  }, [invite, localOnly]);
-  async function generate() {
-    setPending(true);
-    setError('');
-    setNotice('');
-    try {
-      setInvite(
-        await api<Invite>('/activities/' + activityId + '/stations/' + station.id + '/invite', {}),
-      );
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setPending(false);
-    }
-  }
+  }, [invite, localOnly, expired]);
   async function copy() {
-    if (!invite) return;
     try {
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(invite.url);
       else {
         link.current?.select();
         if (!document.execCommand('copy')) throw new Error();
       }
-      setNotice(localOnly ? '已复制本机链接，仅供这台电脑使用' : '已复制岗位链接');
+      setNotice(localOnly ? '已复制本机链接，仅供这台电脑使用' : '已复制人员邀请链接');
     } catch {
       link.current?.select();
       setNotice('请长按或按 Ctrl+C 复制选中的链接。');
     }
   }
   return (
-    <article className="invite-row">
+    <div className={'invite-result' + (localOnly || expired ? ' local-invite' : '')}>
+      {!localOnly && !expired && qr && (
+        <img alt={invite.name + '加入二维码'} width={144} height={144} src={qr} />
+      )}
+      <div>
+        {localOnly ? (
+          <div className="feedback error" role="alert">
+            <p>当前邀请仅本机可用，手机无法通过此链接访问。</p>
+            <p>
+              请先在电脑终端运行 <code>npm run start:lan</code>
+              ，再从终端显示的手机访问地址登录，为此人补发邀请。手机与电脑需连接同一网络。
+            </p>
+          </div>
+        ) : (
+          <p>此邀请限一位工作人员加入</p>
+        )}
+        {expired ? (
+          <p className="feedback error" role="alert">
+            邀请已过期，请补发此人的加入链接。
+          </p>
+        ) : (
+          <small>一次有效 · {dateTime(invite.expiresAt)} 前使用</small>
+        )}
+        <label>
+          {localOnly ? '本机加入链接' : '加入链接'}
+          <input readOnly ref={link} value={invite.url} onFocus={(event) => event.target.select()} />
+        </label>
+        <button className="secondary" onClick={copy} disabled={expired}>
+          {localOnly ? '复制本机链接' : '复制链接'}
+        </button>
+        <FormFeedback error message={error} />
+        <FormFeedback message={notice} />
+      </div>
+    </div>
+  );
+}
+
+function StationInvitations({
+  activityId,
+  station,
+  members,
+  blocked,
+  refresh,
+}: {
+  activityId: string;
+  station: Station;
+  members: StaffMember[];
+  blocked: boolean;
+  refresh: () => void;
+}) {
+  const [count, setCount] = useState('1');
+  const [invitations, setInvitations] = useState<Record<string, Invite>>({});
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const base = '/activities/' + activityId + '/stations/' + station.id + '/invitations';
+  async function generate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPending('batch');
+    setError('');
+    setNotice('');
+    try {
+      const response = await api<{ invitations: Invite[] }>(base, { count: Number(count) });
+      setInvitations((saved) => ({
+        ...saved,
+        ...Object.fromEntries(response.invitations.map((invite) => [invite.memberId, invite])),
+      }));
+      setExpanded(response.invitations[0]?.memberId ?? null);
+      setNotice('已新增 ' + response.invitations.length + ' 位工作人员的邀请，请逐人分发。');
+      refresh();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(null);
+    }
+  }
+  async function renew(memberId: string) {
+    setPending(memberId);
+    setError('');
+    setNotice('');
+    try {
+      const invite = await api<Invite>(base + '/' + memberId + '/renew', {});
+      setInvitations((saved) => ({ ...saved, [memberId]: invite }));
+      setExpanded(memberId);
+      setNotice('已补发此人的邀请，工作人员总数不变。旧链接已失效，新设备加入后此人的旧设备退出。');
+      refresh();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(null);
+    }
+  }
+  return (
+    <article className="invite-row" data-station-id={station.id}>
       <div className="invite-head">
         <div>
           <h3>{station.name}</h3>
           {station.description && <p className="muted">{station.description}</p>}
         </div>
-        <button className="secondary" disabled={blocked || pending} onClick={generate}>
-          {pending ? '正在生成…' : invite ? '重新生成' : '生成加入链接'}
-        </button>
+        <span className="count">
+          到岗 {members.filter((member) => member.arrivedAt !== null).length} / {members.length} 人
+        </span>
       </div>
-      {invite && (
-        <div className={'invite-result' + (localOnly ? ' local-invite' : '')}>
-          {!localOnly && qr && (
-            <img alt={station.name + '加入二维码'} width={144} height={144} src={qr} />
-          )}
-          <div>
-            {localOnly ? (
-              <div className="feedback error" role="alert">
-                <p>当前邀请仅本机可用，手机无法通过此链接访问。</p>
-                <p>
-                  请先在电脑终端运行 <code>npm run start:lan</code>
-                  ，再从终端显示的手机访问地址登录，重新生成邀请。 手机与电脑需连接同一网络。
-                </p>
-              </div>
-            ) : (
-              <p>扫码加入「{station.name}」</p>
-            )}
-            <small>一次有效 · {dateTime(invite.expiresAt)} 前使用</small>
-            <label>
-              {localOnly ? '本机加入链接' : '加入链接'}
-              <input readOnly ref={link} value={invite.url} onFocus={(event) => event.target.select()} />
-            </label>
-            <button className="secondary" onClick={copy}>
-              {localOnly ? '复制本机链接' : '复制链接'}
-            </button>
-          </div>
-        </div>
+      <form className="invitation-count" onSubmit={generate}>
+        <label>
+          本次邀请人数
+          <input
+            type="number"
+            min={1}
+            max={MAX_STAFF_INVITATIONS}
+            required
+            value={count}
+            onChange={(event) => setCount(event.target.value)}
+            disabled={blocked || pending !== null}
+          />
+        </label>
+        <button className="secondary" disabled={blocked || pending !== null}>
+          {pending === 'batch' ? '正在生成…' : '生成人员邀请'}
+        </button>
+      </form>
+      {members.length === 0 ? (
+        <p className="muted">尚未邀请工作人员。</p>
+      ) : (
+        <ul className="member-invitations">
+          {members.map((member) => {
+            const invite = invitations[member.id];
+            const showLink = expanded === member.id && invite;
+            return (
+              <li key={member.id} data-member-id={member.id}>
+                <div className="member-heading">
+                  <strong>{member.name || '待加入人员'}</strong>
+                  <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+                    {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+                  </span>
+                </div>
+                {member.arrivedAt !== null && <small>到岗时间 {dateTime(member.arrivedAt)}</small>}
+                {member.inviteExpiresAt !== null && member.inviteExpiresAt <= Date.now() && (
+                  <small className="invitation-expired">邀请已过期，请补发</small>
+                )}
+                <div className="button-row">
+                  {invite && (
+                    <button
+                      className="text-button"
+                      aria-expanded={expanded === member.id}
+                      onClick={() => setExpanded(expanded === member.id ? null : member.id)}
+                    >
+                      {expanded === member.id ? '收起加入链接' : '查看加入链接'}
+                    </button>
+                  )}
+                  <button
+                    className="secondary"
+                    disabled={blocked || pending !== null}
+                    onClick={() => renew(member.id)}
+                  >
+                    {pending === member.id ? '正在补发…' : '补发加入链接'}
+                  </button>
+                </div>
+                {showLink &&
+                  (member.inviteExpiresAt === null ? (
+                    <p className="muted">此邀请已使用。如需更换设备，请补发此人的邀请。</p>
+                  ) : (
+                    <InvitationLink key={invite.url} invite={invite} />
+                  ))}
+              </li>
+            );
+          })}
+        </ul>
       )}
       <FormFeedback error message={error} />
       <FormFeedback message={notice} />
@@ -161,15 +272,22 @@ export function Stations({
   return (
     <div className="columns">
       <section className="panel">
-        <h2>岗位邀请</h2>
-        <p className="muted">每个链接限用一次。重新生成后，之前未使用的链接失效。</p>
+        <h2>人员邀请</h2>
+        <p className="muted">
+          每份邀请对应一位工作人员，每次可新增 1–100 人。补发已有人员的链接不会增加人数。
+        </p>
+        <p className="muted">
+          每个链接限用一次。新设备使用补发链接加入后，此人的旧设备退出，不影响同岗其他人。
+        </p>
         {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
         {snapshot.stations.map((station) => (
-          <Invitation
+          <StationInvitations
             key={station.id}
             activityId={snapshot.activity.id}
             station={station}
+            members={snapshot.staff.filter((member) => member.stationId === station.id)}
             blocked={blocked}
+            refresh={refresh}
           />
         ))}
       </section>

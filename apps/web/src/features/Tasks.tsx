@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Snapshot, Station, Task } from '@stagelink/contracts';
+import type { Snapshot, StaffMember, Station, Task } from '@stagelink/contracts';
 import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
-import { dateTime, readinessLabel, taskLabel } from '../components/format';
+import { dateTime, taskLabel } from '../components/format';
 
 type SendAction = RoomConnection['send'];
 
@@ -111,49 +111,38 @@ export function Publish({
   );
 }
 
-export function ReadinessForm({
-  station,
+export function AttendanceForm({
+  member,
   blocked,
   send,
 }: {
-  station: Station;
+  member: StaffMember;
   blocked: boolean;
   send: SendAction;
 }) {
-  const [choice, setChoice] = useState(station.readiness);
-  const [note, setNote] = useState(station.note);
   return (
-    <section className="panel">
+    <section className="panel personal-attendance">
       <div className="panel-heading">
-        <h2>岗位准备状态</h2>
-        <span className={'pill ' + station.readiness}>{readinessLabel[station.readiness]}</span>
+        <h2>我的到岗</h2>
+        <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+          {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+        </span>
       </div>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          send({ type: 'ready', payload: { readiness: choice, note: choice === 'ISSUE' ? note : '' } });
-        }}
-      >
-        <label>
-          上报状态
-          <select value={choice} onChange={(e) => setChoice(e.target.value as Station['readiness'])}>
-            {Object.entries(readinessLabel).map(([key, value]) => (
-              <option key={key} value={key}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        {choice === 'ISSUE' && (
-          <label>
-            问题说明 <small>可选</small>
-            <textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-        )}
-        <button disabled={blocked} className="secondary">
-          提交准备状态
+      <p>
+        工作人员：<strong>{member.name}</strong>
+      </p>
+      {member.arrivedAt !== null ? (
+        <p className="muted">到岗时间 {dateTime(member.arrivedAt)}</p>
+      ) : (
+        <button
+          className="primary"
+          disabled={blocked}
+          onClick={() => send({ type: 'arrive', payload: {} })}
+        >
+          确认到岗
         </button>
-      </form>
+      )}
+      <p className="muted">请本人到场后确认。网络中断不会清除已保存的到岗记录。</p>
     </section>
   );
 }
@@ -244,16 +233,35 @@ export function StationsStatus({ snapshot }: { snapshot: Snapshot }) {
       </div>
       {snapshot.stations.length === 0 && <p className="empty">还没有岗位。</p>}
       <div className="station-list">
-        {snapshot.stations.map((station) => (
-          <article className="station-row" key={station.id}>
-            <div>
-              <h3>{station.name}</h3>
-              <small>{snapshot.online.includes(station.id) ? '终端在线' : '终端离线'}</small>
-            </div>
-            <span className={'pill ' + station.readiness}>{readinessLabel[station.readiness]}</span>
-            {station.note && <p>{station.note}</p>}
-          </article>
-        ))}
+        {snapshot.stations.map((station) => {
+          const attendance = snapshot.attendance.find((item) => item.stationId === station.id);
+          const members = snapshot.staff.filter((member) => member.stationId === station.id);
+          return (
+            <article className="station-row" key={station.id} data-station-id={station.id}>
+              <div>
+                <h3>{station.name}</h3>
+                <small>{snapshot.online.includes(station.id) ? '岗位在线' : '岗位离线'}</small>
+              </div>
+              <span className="count">
+                到岗 {attendance?.arrivedCount ?? 0} / {attendance?.invitedCount ?? 0} 人
+              </span>
+              {members.length === 0 ? (
+                <p className="muted">尚未邀请工作人员</p>
+              ) : (
+                <ul className="attendance-members">
+                  {members.map((member) => (
+                    <li key={member.id} data-member-id={member.id}>
+                      <span>{member.name || '待加入人员'}</span>
+                      <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
+                        {member.arrivedAt !== null ? '已到岗' : '待到岗'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          );
+        })}
       </div>
     </section>
   );
