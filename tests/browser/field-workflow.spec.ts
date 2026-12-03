@@ -696,3 +696,55 @@ for (const recovery of ['只读核实', '人工重试'] as const) {
     }
   });
 }
+
+test('人员邀请超过 3 人时自动折叠，支持展开全部、收起名单与只展开刚生成的一条', async ({ page }) => {
+  const service = await startService();
+  try {
+    const activity = await service.activity('虚构批量邀请折叠演练', '课程测试');
+    const stationPath = '/api/activities/' + activity.id + '/stations';
+    const checkIn = await service.json<{ id: string }>(
+      stationPath,
+      { name: '虚构签到岗' },
+      service.owner,
+    );
+    const guide = await service.json<{ id: string }>(stationPath, { name: '虚构引导岗' }, service.owner);
+    await page.goto(service.origin);
+    await page.getByLabel('用户名').fill(service.username);
+    await page.getByLabel('密码').fill(service.password);
+    await page.getByRole('button', { name: '登录工作台' }).click();
+    await page.getByRole('button', { name: '虚构批量邀请折叠演练' }).click();
+    await page.getByRole('button', { name: '岗位与邀请' }).click();
+
+    const checkInCard = page.locator('.invite-row[data-station-id="' + checkIn.id + '"]');
+    const guideCard = page.locator('.invite-row[data-station-id="' + guide.id + '"]');
+
+    await checkInCard.getByLabel('本次邀请人数').fill('6');
+    await checkInCard.getByRole('button', { name: '生成人员邀请' }).click();
+    await expect(checkInCard).toContainText('仅展开当前 1 条，其余 5 人已折叠');
+    await expect(checkInCard.locator('[data-member-id]')).toHaveCount(1);
+    await expect(checkInCard.getByLabel('本机加入链接', { exact: true })).toBeVisible();
+
+    await checkInCard.getByRole('button', { name: '全部收起' }).click();
+    await expect(checkInCard).toContainText('已折叠 6 人');
+    await expect(checkInCard.locator('[data-member-id]')).toHaveCount(0);
+
+    await checkInCard.getByRole('button', { name: '展开全部 6 人' }).click();
+    await expect(checkInCard.locator('[data-member-id]')).toHaveCount(6);
+    await checkInCard.getByRole('button', { name: '收起名单', exact: true }).click();
+    await expect(checkInCard.locator('[data-member-id]')).toHaveCount(0);
+
+    await guideCard.getByLabel('本次邀请人数').fill('2');
+    await guideCard.getByRole('button', { name: '生成人员邀请' }).click();
+    await expect(guideCard.locator('[data-member-id]')).toHaveCount(2);
+
+    await page.reload();
+    await expect(checkInCard).toContainText('已折叠 6 人');
+    await expect(checkInCard.locator('[data-member-id]')).toHaveCount(0);
+    await expect(guideCard.locator('[data-member-id]')).toHaveCount(2);
+    await guideCard.getByRole('button', { name: '收起名单', exact: true }).click();
+    await expect(guideCard.locator('[data-member-id]')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await service.close();
+  }
+});
