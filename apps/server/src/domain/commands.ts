@@ -186,6 +186,32 @@ function change(
   }
   if (session.role !== 'station' || !session.stationId) throw forbidden();
   const station = requireStation(db, op.activityId, session.stationId);
+  if (op.type === 'arrive') {
+    const member = db.one<{ name: string; arrivedAt: number | null }>(
+      'SELECT name,arrived_at AS arrivedAt FROM station_members WHERE id=? AND station_id=?',
+      session.actorId,
+      station.id,
+    );
+    if (!member) throw forbidden();
+    if (member.arrivedAt === null) {
+      db.run(
+        'UPDATE station_members SET arrived_at=? WHERE id=? AND arrived_at IS NULL',
+        now,
+        session.actorId,
+      );
+      events.push(
+        recordEvent(
+          db,
+          op.activityId,
+          station.id,
+          'staff.arrived',
+          member.name + ' 确认到岗 · ' + station.name,
+          now,
+        ),
+      );
+    }
+    return { ok: true };
+  }
   return op.type === 'ready'
     ? reportReadiness(db, op, station, now, events)
     : recordReceipt(db, op, station, now, events);

@@ -20,7 +20,13 @@ export const stationInputSchema = z.object({ name, description: description.defa
 export const loginSchema = z
   .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
   .strict();
-export const joinSchema = z.object({ token: z.string().min(1).max(256) }).strict();
+export const joinSchema = z
+  .object({ token: z.string().min(1).max(256), name: name.optional() })
+  .strict();
+export const MAX_STAFF_INVITATIONS = 100;
+export const staffInvitationInputSchema = z
+  .object({ count: z.number().int().min(1).max(MAX_STAFF_INVITATIONS) })
+  .strict();
 
 export const activitySchema = activityInputSchema.extend({ id });
 export const stationSchema = stationInputSchema.extend({
@@ -44,6 +50,19 @@ export const sessionSchema = z.object({
   role: z.enum(['manager', 'station']),
   activityId: id.nullable(),
   stationId: id.nullable(),
+});
+export const staffMemberSchema = z.object({
+  id,
+  stationId: id,
+  name: z.string(),
+  invitedAt: timestamp,
+  arrivedAt: timestamp.nullable(),
+  inviteExpiresAt: timestamp.nullable(),
+});
+export const stationAttendanceSchema = z.object({
+  stationId: id,
+  invitedCount: timestamp,
+  arrivedCount: timestamp,
 });
 
 const envelope = z.object({ protocolVersion: z.literal(1), requestId: id, activityId: id });
@@ -84,8 +103,9 @@ const ready = envelope
   .strict();
 const ack = envelope.extend({ type: z.literal('ack'), payload: commandTarget }).strict();
 const complete = envelope.extend({ type: z.literal('complete'), payload: commandTarget }).strict();
+const arrive = envelope.extend({ type: z.literal('arrive'), payload: z.object({}).strict() }).strict();
 
-export const operationSchema = z.discriminatedUnion('type', [publish, ready, ack, complete]);
+export const operationSchema = z.discriminatedUnion('type', [publish, ready, ack, complete, arrive]);
 export const clientMessageSchema = z.union([
   operationSchema,
   z.object({ type: z.literal('sync') }).strict(),
@@ -105,6 +125,8 @@ export const snapshotSchema = z.object({
   events: z.array(businessEventSchema),
   throughSeq: timestamp,
   online: z.array(id),
+  attendance: z.array(stationAttendanceSchema).default([]),
+  staff: z.array(staffMemberSchema).default([]),
 });
 export const resultSchema = z.object({
   type: z.literal('result'),
@@ -126,6 +148,8 @@ export type Task = z.infer<typeof taskSchema>;
 export type Readiness = z.infer<typeof readinessSchema>;
 export type TaskState = z.infer<typeof taskStateSchema>;
 export type Session = z.infer<typeof sessionSchema>;
+export type StaffMember = z.infer<typeof staffMemberSchema>;
+export type StationAttendance = z.infer<typeof stationAttendanceSchema>;
 export type Operation = z.infer<typeof operationSchema>;
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type ServerMessage = z.infer<typeof serverMessageSchema>;

@@ -43,4 +43,43 @@ export const migrations = [
     fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(activity_id, actor, request_id)
   );
   CREATE TABLE seeds (name TEXT PRIMARY KEY);`,
+  `CREATE TABLE station_members (
+    id TEXT PRIMARY KEY, station_id TEXT NOT NULL REFERENCES stations,
+    name TEXT NOT NULL, invited_at INTEGER NOT NULL, arrived_at INTEGER,
+    UNIQUE(station_id, id)
+  );
+  INSERT INTO station_members(id,station_id,name,invited_at,arrived_at)
+    SELECT station_id,station_id,'原岗位人员',0,NULL FROM sessions WHERE station_id IS NOT NULL;
+
+  CREATE TEMP TABLE legacy_invite_members AS
+    SELECT token_hash,station_id,'legacy-invite-' || lower(hex(randomblob(16))) AS member_id,expires_at
+    FROM invites;
+  INSERT INTO station_members(id,station_id,name,invited_at,arrived_at)
+    SELECT member_id,station_id,'原岗位待加入人员',0,NULL FROM legacy_invite_members;
+
+  ALTER TABLE invites RENAME TO invites_v1;
+  CREATE TABLE invites (
+    token_hash TEXT PRIMARY KEY, station_id TEXT NOT NULL REFERENCES stations,
+    member_id TEXT NOT NULL UNIQUE, expires_at INTEGER NOT NULL,
+    FOREIGN KEY(station_id, member_id) REFERENCES station_members(station_id, id)
+  );
+  INSERT INTO invites(token_hash,station_id,member_id,expires_at)
+    SELECT token_hash,station_id,member_id,expires_at FROM legacy_invite_members;
+  DROP TABLE legacy_invite_members;
+  DROP TABLE invites_v1;
+
+  ALTER TABLE sessions RENAME TO sessions_v1;
+  DROP INDEX one_station_session;
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY, user_id TEXT REFERENCES users, station_id TEXT REFERENCES stations,
+    member_id TEXT, expires_at INTEGER NOT NULL,
+    CHECK ((user_id IS NOT NULL AND station_id IS NULL AND member_id IS NULL)
+      OR (user_id IS NULL AND station_id IS NOT NULL AND member_id IS NOT NULL)),
+    FOREIGN KEY(station_id, member_id) REFERENCES station_members(station_id, id)
+  );
+  INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at)
+    SELECT token_hash,user_id,station_id,station_id,expires_at FROM sessions_v1;
+  DROP TABLE sessions_v1;
+  CREATE UNIQUE INDEX one_member_session ON sessions(member_id) WHERE member_id IS NOT NULL;
+  CREATE INDEX members_by_station ON station_members(station_id);`,
 ];

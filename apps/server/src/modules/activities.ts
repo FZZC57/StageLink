@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { Activity, BusinessEvent, Session, Snapshot, Station, Task } from '@stagelink/contracts';
+import type {
+  Activity,
+  BusinessEvent,
+  Session,
+  Snapshot,
+  Station,
+  StaffMember,
+  Task,
+} from '@stagelink/contracts';
 import type { Store } from '../persistence/store.js';
 import { DomainError, forbidden } from '../domain/errors.js';
 
@@ -185,6 +193,26 @@ export function snapshot(db: Store, activityId: string, session: Session, online
       session.stationId,
     );
     const throughSeq = db.one<{ seq: number }>('SELECT seq FROM activities WHERE id=?', activityId)!.seq;
+    const staff = db.all<StaffMember>(
+      `SELECT m.id,m.station_id AS stationId,m.name,m.invited_at AS invitedAt,
+       m.arrived_at AS arrivedAt,i.expires_at AS inviteExpiresAt
+       FROM station_members m JOIN stations s ON s.id=m.station_id
+       LEFT JOIN invites i ON i.member_id=m.id
+       WHERE s.activity_id=? AND (? IS NULL OR m.station_id=?)
+       ORDER BY m.invited_at,m.rowid`,
+      activityId,
+      session.stationId,
+      session.stationId,
+    );
+    // 人数取自持久化的人员记录；不能用连接数或岗位准备标志推算。
+    const attendance = stations.map((station) => {
+      const members = staff.filter((member) => member.stationId === station.id);
+      return {
+        stationId: station.id,
+        invitedCount: members.length,
+        arrivedCount: members.filter((member) => member.arrivedAt !== null).length,
+      };
+    });
     return {
       activity,
       stations,
@@ -192,6 +220,8 @@ export function snapshot(db: Store, activityId: string, session: Session, online
       events: listEvents(db, activityId, session),
       throughSeq,
       online: online.filter((id) => stations.some((s) => s.id === id)),
+      attendance,
+      staff,
     };
   });
 }

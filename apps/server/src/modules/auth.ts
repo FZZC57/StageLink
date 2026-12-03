@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import type { Session } from '@stagelink/contracts';
 import type { Store } from '../persistence/store.js';
 import { DomainError, unauthorized } from '../domain/errors.js';
+import { recordEvent } from './activities.js';
 
 const deriveKey = promisify(scrypt);
 const token = () => randomBytes(32).toString('base64url');
@@ -36,36 +37,64 @@ export async function login(db: Store, username: string, password: string, now: 
   if (!timingSafeEqual(Buffer.from(hash, 'hex'), key) || !user)
     throw new DomainError('BAD_LOGIN', '用户名或密码有误', 401);
   const secret = token();
-  db.run('INSERT INTO sessions VALUES(?,?,NULL,?)', digest(secret), user.id, now + ttl);
+  db.run(
+    'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,?,NULL,NULL,?)',
+    digest(secret),
+    user.id,
+    now + ttl,
+  );
   return secret;
 }
 
-export function newInvite(db: Store, stationId: string, expiresAt: number) {
-  const secret = token();
-  db.run('INSERT OR REPLACE INTO invites VALUES(?,?,?)', digest(secret), stationId, expiresAt);
-  return secret;
-}
-
-export function join(db: Store, invitation: string, now: number, ttl: number) {
+export function join(db: Store, invitation: string, now: number, ttl: number, name?: string) {
   return db.write(() => {
-    const invite = db.one<{ station_id: string }>(
-      'SELECT station_id FROM invites WHERE token_hash=? AND expires_at>?',
+    const invite = db.one<{ stationId: string; memberId: string; activityId: string; name: string }>(
+      `SELECT i.station_id AS stationId,i.member_id AS memberId,s.activity_id AS activityId,m.name
+       FROM invites i JOIN station_members m ON m.id=i.member_id AND m.station_id=i.station_id
+       JOIN stations s ON s.id=i.station_id WHERE i.token_hash=? AND i.expires_at>?`,
       digest(invitation),
       now,
     );
     if (!invite)
       throw new DomainError('INVALID_INVITE', '链接已失效或已使用，请向负责人获取新链接', 403);
+    const memberName = name?.trim() || invite.name;
+    if (memberName.length > 80) throw new DomainError('INVALID_INPUT', '姓名不能超过 80 个字符');
     const secret = token();
-    db.run('DELETE FROM invites WHERE station_id=?', invite.station_id);
-    db.run('DELETE FROM sessions WHERE station_id=?', invite.station_id);
-    db.run('INSERT INTO sessions VALUES(?,NULL,?,?)', digest(secret), invite.station_id, now + ttl);
-    return secret;
+    db.run('DELETE FROM invites WHERE member_id=?', invite.memberId);
+    db.run('DELETE FROM sessions WHERE member_id=?', invite.memberId);
+    db.run(
+      'UPDATE station_members SET name=? WHERE id=? AND station_id=?',
+      memberName,
+      invite.memberId,
+      invite.stationId,
+    );
+    db.run(
+      'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,NULL,?,?,?)',
+      digest(secret),
+      invite.stationId,
+      invite.memberId,
+      now + ttl,
+    );
+    const event = recordEvent(
+      db,
+      invite.activityId,
+      invite.stationId,
+      'staff.joined',
+      memberName + ' 已加入岗位，待本人确认到岗',
+      now,
+    );
+    return { secret, event };
   });
 }
 
 export function resolveSession(db: Store, tokenHash: string, now: number): Session {
-  const row = db.one<{ user_id: string | null; station_id: string | null; activity_id: string | null }>(
-    `SELECT s.user_id,s.station_id,p.activity_id FROM sessions s LEFT JOIN stations p ON s.station_id=p.id
+  const row = db.one<{
+    user_id: string | null;
+    station_id: string | null;
+    member_id: string | null;
+    activity_id: string | null;
+  }>(
+    `SELECT s.user_id,s.station_id,s.member_id,p.activity_id FROM sessions s LEFT JOIN stations p ON s.station_id=p.id
      WHERE s.token_hash=? AND s.expires_at>?`,
     tokenHash,
     now,
@@ -74,7 +103,7 @@ export function resolveSession(db: Store, tokenHash: string, now: number): Sessi
   if (row.user_id) return { role: 'manager', actorId: row.user_id, activityId: null, stationId: null };
   return {
     role: 'station',
-    actorId: row.station_id!,
+    actorId: row.member_id!,
     activityId: row.activity_id,
     stationId: row.station_id,
   };

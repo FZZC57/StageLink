@@ -1,10 +1,17 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { activityInputSchema, joinSchema, loginSchema, stationInputSchema } from '@stagelink/contracts';
+import {
+  activityInputSchema,
+  joinSchema,
+  loginSchema,
+  stationInputSchema,
+  staffInvitationInputSchema,
+} from '@stagelink/contracts';
 import { DomainError, forbidden, unauthorized } from '../domain/errors.js';
 import { lookupOutcome } from '../domain/commands.js';
 import type { Config } from '../config.js';
 import type { Hub } from '../realtime/hub.js';
-import { digest, join, login, newInvite, resolveSession } from './auth.js';
+import { digest, join, login, resolveSession } from './auth.js';
+import { createInvitations, renewInvitation } from './staff.js';
 import {
   createActivity,
   createStation,
@@ -83,8 +90,11 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
   });
   app.post('/api/join', async (req, reply) => {
     limit(req.ip, 'join');
-    const { token } = readBody(joinSchema, req.body);
-    return establish(req, reply, join(db, token, now(), config.sessionTtlMs));
+    const { token, name } = readBody(joinSchema, req.body);
+    const joined = join(db, token, now(), config.sessionTtlMs, name);
+    const member = establish(req, reply, joined.secret);
+    hub.publish([joined.event]);
+    return member;
   });
   app.post('/api/logout', async (req, reply) => {
     db.run('DELETE FROM sessions WHERE token_hash=?', sessionHash(req));
@@ -119,16 +129,66 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     hub.publish([event]);
     return reply.code(201).send(station);
   });
-  app.post<{ Params: { id: string; sid: string } }>(
-    '/api/activities/:id/stations/:sid/invite',
+  type StationParams = { id: string; sid: string };
+  function authorizeInvitations(req: FastifyRequest<{ Params: StationParams }>) {
+    const owner = session(req);
+    requireManager(owner);
+    requireActivity(db, owner, req.params.id);
+    requireStation(db, req.params.id, req.params.sid);
+  }
+  function invitationView(invitation: {
+    memberId: string;
+    name: string;
+    token: string;
+    expiresAt: number;
+  }) {
+    const { token, ...details } = invitation;
+    return { ...details, url: config.publicBaseUrl + '/join#token=' + token };
+  }
+  app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/invite', async (req) => {
+    authorizeInvitations(req);
+    const time = now();
+    const created = createInvitations(
+      db,
+      req.params.id,
+      req.params.sid,
+      1,
+      time,
+      time + config.inviteTtlMs,
+    );
+    hub.publish(created.events);
+    return invitationView(created.invitations[0]);
+  });
+  app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/invitations', async (req) => {
+    authorizeInvitations(req);
+    const { count } = readBody(staffInvitationInputSchema, req.body);
+    const time = now();
+    const created = createInvitations(
+      db,
+      req.params.id,
+      req.params.sid,
+      count,
+      time,
+      time + config.inviteTtlMs,
+    );
+    hub.publish(created.events);
+    return { invitations: created.invitations.map(invitationView) };
+  });
+  app.post<{ Params: StationParams & { memberId: string } }>(
+    '/api/activities/:id/stations/:sid/invitations/:memberId/renew',
     async (req) => {
-      const owner = session(req);
-      requireManager(owner);
-      requireActivity(db, owner, req.params.id);
-      requireStation(db, req.params.id, req.params.sid);
-      const expiresAt = now() + config.inviteTtlMs;
-      const token = newInvite(db, req.params.sid, expiresAt);
-      return { url: config.publicBaseUrl + '/join#token=' + token, expiresAt };
+      authorizeInvitations(req);
+      const time = now();
+      const renewed = renewInvitation(
+        db,
+        req.params.id,
+        req.params.sid,
+        req.params.memberId,
+        time,
+        time + config.inviteTtlMs,
+      );
+      hub.publish(renewed.events);
+      return invitationView(renewed.invitation);
     },
   );
   app.get<{ Params: { id: string } }>('/api/activities/:id/snapshot', async (req) => {
