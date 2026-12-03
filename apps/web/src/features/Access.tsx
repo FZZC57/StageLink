@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { Session } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
+import './access.css';
 
 export function Access({
   mode,
@@ -46,42 +47,27 @@ export function Access({
     }
   }
   return (
-    <main className="access-page">
-      <section className="signal-board" aria-label="指令流程">
-        <div className="board-label">
-          <span className="signal-light" />
-          校园活动执行协同
-        </div>
-        <h1>
-          现场指令
-          <br />
-          与岗位回执<span className="headline-dot">.</span>
-        </h1>
-        <div className="signal-track" aria-hidden="true">
-          <div className="track-rail" />
-          <div className="signal-node first">
+    <main className="access-screen">
+      <section className="access-sheet" aria-labelledby="access-title">
+        <header className="access-heading">
+          <span className="access-pass" aria-hidden="true">
             <i />
-            发布指令
-          </div>
-          <div className="signal-node second">
             <i />
-            人工确认
-          </div>
-          <div className="signal-node third">
             <i />
-            报告完成
-          </div>
-        </div>
-      </section>
-      <section className="access-form">
-        <h2>{joining ? '加入执行岗位' : registering ? '注册负责人账号' : '负责人登录'}</h2>
-        <p className="muted">
-          {joining
-            ? '每份邀请仅供一人使用。加入后可确认到岗、上报岗位准备情况并接收指令。'
-            : registering
-              ? '注册后即可创建活动、设置岗位并邀请组员。'
-              : '使用负责人账号进入自己的活动工作台。'}
-        </p>
+          </span>
+          <h1 id="access-title">
+            {joining ? '加入执行岗位' : registering ? '注册负责人账号' : '负责人登录'}
+          </h1>
+          <p>
+            {joining
+              ? token === null
+                ? '首次加入时，请扫描负责人发给你的专属二维码，或打开邀请链接。'
+                : '每份邀请仅供一人使用，请填写本人的称呼。'
+              : registering
+                ? '注册后即可创建活动、邀请组员。'
+                : '登录后即可管理活动、岗位和现场指令。'}
+          </p>
+        </header>
         {sessionEnded && (
           <FormFeedback
             error
@@ -92,13 +78,11 @@ export function Access({
             }
           />
         )}
-        {joining && token === null ? (
-          !sessionEnded && <p>请打开负责人发给本人的邀请链接，或扫描本人二维码。</p>
-        ) : (
-          <form onSubmit={submit} method="post">
+        {(!joining || token !== null) && (
+          <form className="access-fields" onSubmit={submit} method="post">
             {!joining && (
-              <>
-                <div>
+              <div className="access-field-group">
+                <div className="access-field">
                   <label htmlFor="access-username">用户名</label>
                   <input
                     id="access-username"
@@ -110,9 +94,8 @@ export function Access({
                     maxLength={registering ? 80 : 100}
                     aria-describedby={registering ? 'username-hint' : undefined}
                   />
-                  {registering && <small id="username-hint">用户名长度为 1–80 个字符。</small>}
                 </div>
-                <div>
+                <div className="access-field">
                   <label htmlFor="access-password">密码</label>
                   <input
                     id="access-password"
@@ -124,21 +107,22 @@ export function Access({
                     autoComplete={registering ? 'new-password' : 'current-password'}
                     aria-describedby={registering ? 'password-hint' : undefined}
                   />
-                  {registering && <small id="password-hint">密码长度为 10–200 个字符。</small>}
                 </div>
-              </>
+              </div>
+            )}
+            {registering && (
+              <p className="access-hints">
+                <span id="username-hint">用户名最多 80 个字符，</span>
+                <span id="password-hint">密码 10–200 个字符。</span>
+              </p>
             )}
             {joining && token && (
-              <label>
-                姓名或称呼
-                <input
-                  name="name"
-                  required
-                  autoComplete="name"
-                  maxLength={80}
-                  placeholder="填写便于负责人识别的称呼"
-                />
-              </label>
+              <div className="access-field-group">
+                <div className="access-field">
+                  <label htmlFor="access-name">姓名或称呼</label>
+                  <input id="access-name" name="name" required autoComplete="name" maxLength={80} />
+                </div>
+              </div>
             )}
             {joining && !token && (
               <p role="alert" className="feedback error">
@@ -158,7 +142,7 @@ export function Access({
           </form>
         )}
         {!joining && (
-          <p className="access-switch">
+          <p className="access-alternative">
             {registering ? (
               <a href={'/' + managerSearch}>已有账号？直接登录</a>
             ) : (
@@ -168,10 +152,11 @@ export function Access({
             )}
           </p>
         )}
-        <div className="access-help">
-          {joining ? <a href="/">负责人工作台</a> : <a href="/station">岗位工作台</a>}
-        </div>
       </section>
+      <p className="access-other-role">
+        {joining ? '负责组织活动？' : '已通过邀请加入？'}
+        <a href={joining ? '/' : '/station'}>{joining ? '负责人工作台' : '岗位工作台'}</a>
+      </p>
     </main>
   );
 }

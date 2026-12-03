@@ -13,6 +13,17 @@ export const taskLabel: Record<Task['state'], string> = {
   EXPIRED: '已过期',
 };
 
+const activityDateFormat = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'long',
+  timeStyle: 'short',
+  hourCycle: 'h23',
+});
+
+export function activityStartTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? '时间待定' : activityDateFormat.format(date);
+}
+
 export function dateTime(value: number | string | null) {
   if (value === null || value === '') return '未设置';
   const date = new Date(value);

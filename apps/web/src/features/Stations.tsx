@@ -270,15 +270,14 @@ export function Stations({ snapshot, blocked }: { snapshot: Snapshot; blocked: b
     }
   }
   return (
-    <div className="columns">
+    <div className={'columns invite-layout' + (snapshot.stations.length ? '' : ' first-station')}>
       <section className="panel">
         <h2>人员邀请</h2>
-        <p className="muted">
-          每份邀请对应一位工作人员，每次可新增 1–100 人。补发已有人员的链接不会增加人数。
-        </p>
-        <p className="muted">
-          每个链接限用一次。新设备使用补发链接加入后，此人的旧设备退出，不影响同岗其他人。
-        </p>
+        <details className="invite-instructions">
+          <summary>邀请与补发说明</summary>
+          <p>一人一份邀请，每次可新增 1–{MAX_STAFF_INVITATIONS} 人。链接仅限使用一次。</p>
+          <p>补发给同一人会替换旧链接。对方在新设备加入后，旧设备将退出。</p>
+        </details>
         {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
         {snapshot.stations.map((station) => (
           <StationInvitations

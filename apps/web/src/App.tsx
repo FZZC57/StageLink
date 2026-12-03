@@ -154,18 +154,20 @@ export function App() {
           <Brand />
           {activeSession && !joining ? (
             <div className="account">
-              <span>{role === 'manager' ? '活动负责人' : '岗位人员'}</span>
-              {role === 'manager' && activeSession.username && (
-                <strong className="account-name" title={activeSession.username}>
-                  {activeSession.username}
-                </strong>
-              )}
+              <div className="account-details">
+                {role === 'manager' && activeSession.username && (
+                  <strong className="account-name" title={activeSession.username}>
+                    {activeSession.username}
+                  </strong>
+                )}
+                <span>{role === 'manager' ? '活动负责人' : '岗位人员'}</span>
+              </div>
               <button className="text-button" onClick={logout} disabled={leaving}>
                 {leaving ? '退出中…' : '退出'}
               </button>
             </div>
           ) : (
-            <span className="version">课程原型 / v0.1</span>
+            <span className="product-name">校园活动工作台</span>
           )}
         </div>
       </header>
@@ -210,8 +212,8 @@ export function App() {
         />
       )}
       <footer className="page-footer">
-        <span>StageLink</span>
-        <span>校园活动执行协同平台 · v0.1</span>
+        <span>StageLink · 课程原型</span>
+        <span>v0.1</span>
       </footer>
     </div>
   );

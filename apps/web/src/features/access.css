@@ -1,0 +1,224 @@
+.access-screen {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 18px;
+  width: 100%;
+  padding: clamp(32px, 8vh, 88px) 16px;
+}
+
+.access-sheet {
+  width: min(100%, 444px);
+  padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(28 34 46 / 4%);
+}
+
+.access-heading {
+  margin-bottom: 24px;
+  text-align: center;
+}
+
+.access-heading:last-child {
+  margin-bottom: 0;
+}
+
+.access-heading p {
+  text-wrap: balance;
+}
+
+.access-pass {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: 62px;
+  height: 42px;
+  padding: 7px 0 0 10px;
+  border: 1px solid #9ebfe0;
+  border-radius: 9px;
+  background: #eaf3ff;
+  color: #1769b9;
+}
+
+.access-pass::before,
+.access-pass::after {
+  position: absolute;
+  content: '';
+  border-radius: 2px;
+}
+
+.access-pass::before {
+  top: 4px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 3px;
+  background: #bfd6ee;
+}
+
+.access-pass::after {
+  top: 20px;
+  right: 9px;
+  width: 13px;
+  height: 2px;
+  background: #83a9d0;
+  box-shadow: 0 5px #aecae5;
+}
+
+.access-pass i {
+  width: 4px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.access-pass i:nth-child(2) {
+  height: 17px;
+}
+
+.access-pass i:nth-child(3) {
+  height: 12px;
+}
+
+.access-heading h1 {
+  margin: 16px 0 6px;
+  font-size: clamp(26px, 4vw, 30px);
+  font-weight: 650;
+  line-height: 1.28;
+  letter-spacing: -0.035em;
+}
+
+.access-heading p,
+.access-hints,
+.access-alternative,
+.access-other-role {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.access-fields {
+  display: grid;
+  gap: 16px;
+}
+
+.access-field-group {
+  border: 1px solid #bdc2ca;
+  border-radius: 11px;
+  background: white;
+}
+
+.access-field {
+  position: relative;
+  display: grid;
+  grid-template-columns: 6.2em minmax(0, 1fr);
+  align-items: center;
+  font-size: 14px;
+}
+
+.access-field + .access-field {
+  border-top: 1px solid var(--line);
+}
+
+.access-field:focus-within {
+  z-index: 1;
+  outline: 2px solid var(--blue);
+}
+
+.access-field:first-child {
+  border-radius: 10px 10px 0 0;
+}
+
+.access-field:last-child {
+  border-radius: 0 0 10px 10px;
+}
+
+.access-field:only-child {
+  border-radius: 10px;
+}
+
+.access-field label {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding-left: 14px;
+  font-weight: 500;
+}
+
+.access-field input {
+  min-height: 50px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px 10px 2px;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+}
+
+.access-field input:focus {
+  outline: 0;
+  box-shadow: none;
+}
+
+.access-hints {
+  margin-top: -8px;
+  font-size: 13px;
+}
+
+.access-fields .primary {
+  min-height: 46px;
+}
+
+.access-alternative {
+  margin-top: 20px;
+  text-align: center;
+}
+
+.access-other-role {
+  text-align: center;
+  font-size: 13px;
+}
+
+.access-screen a {
+  display: inline-block;
+  padding: 4px 2px;
+  color: var(--blue);
+  text-decoration: none;
+  text-underline-offset: 3px;
+}
+
+.access-screen a:hover {
+  text-decoration: underline;
+}
+
+.access-other-role a::after {
+  content: '';
+  display: inline-block;
+  width: 0.45em;
+  height: 0.45em;
+  margin: 0 2px 0.1em 3px;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+
+@media (max-width: 520px) {
+  .access-screen {
+    align-content: start;
+    gap: 9px;
+    padding-top: clamp(28px, 8vh, 64px);
+  }
+
+  .access-alternative a,
+  .access-other-role a {
+    padding-block: 11px;
+  }
+
+  .access-alternative {
+    margin: 9px 0 -8px;
+  }
+}

@@ -178,7 +178,7 @@ export function ReadinessForm({
   const [choice, setChoice] = useState(station.readiness);
   const [note, setNote] = useState(station.note);
   return (
-    <section className="panel">
+    <section className="panel readiness-form">
       <div className="panel-heading">
         <h2>岗位准备状态</h2>
         <span className={'pill ' + station.readiness}>{readinessLabel[station.readiness]}</span>
@@ -234,27 +234,29 @@ export function AttendanceForm({
 }) {
   return (
     <section className="panel personal-attendance">
-      <div className="panel-heading">
+      <div>
         <h2>我的到岗</h2>
+        <p className="muted">
+          {member.name}
+          {member.arrivedAt !== null
+            ? ' · ' + dateTime(member.arrivedAt) + ' 到岗'
+            : ' · 请在抵达现场后确认'}
+        </p>
+      </div>
+      <div className="attendance-action">
         <span className={'pill ' + (member.arrivedAt !== null ? 'COMPLETED' : 'PENDING')}>
           {member.arrivedAt !== null ? '已到岗' : '待到岗'}
         </span>
+        {member.arrivedAt === null && (
+          <button
+            className="primary"
+            disabled={blocked}
+            onClick={() => send({ type: 'arrive', payload: {} })}
+          >
+            确认到岗
+          </button>
+        )}
       </div>
-      <p>
-        工作人员：<strong>{member.name}</strong>
-      </p>
-      {member.arrivedAt !== null ? (
-        <p className="muted">到岗时间 {dateTime(member.arrivedAt)}</p>
-      ) : (
-        <button
-          className="primary"
-          disabled={blocked}
-          onClick={() => send({ type: 'arrive', payload: {} })}
-        >
-          确认到岗
-        </button>
-      )}
-      <p className="muted">请本人到场后确认。网络中断不会清除已保存的到岗记录。</p>
     </section>
   );
 }
@@ -439,9 +441,11 @@ export function StationsStatus({
           const reportPrefix = station.readiness === 'NOT_READY' ? '记录状态：' : '上次上报：';
           return (
             <article className="station-row" key={station.id} data-station-id={station.id}>
-              <div>
+              <div className="station-identity">
                 <h3>{station.name}</h3>
-                <small>{presenceLabel}</small>
+                <small className={'station-presence' + (liveReport ? ' online' : '')}>
+                  {presenceLabel}
+                </small>
               </div>
               <span className={liveReport ? 'pill ' + station.readiness : 'pill'}>
                 {!liveReport && reportPrefix}

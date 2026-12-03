@@ -27,6 +27,8 @@ test('新负责人自行注册、建立活动，退出后能从原活动地址�
     await page.getByLabel('活动名称').fill('虚构的首场讲座');
     await page.getByRole('button', { name: '创建并进入' }).click();
     await expect(page.getByRole('heading', { name: '虚构的首场讲座' })).toBeVisible();
+    const activities = await page.request.get(service.origin + '/api/activities?role=manager');
+    expect(await activities.json()).toMatchObject([{ name: '虚构的首场讲座', startsAt: null }]);
     const room = page.url();
     await page.getByRole('button', { name: '退出', exact: true }).click();
     await expect(page.getByRole('button', { name: '登录工作台' })).toBeVisible();
@@ -42,6 +44,44 @@ test('新负责人自行注册、建立活动，退出后能从原活动地址�
     );
   } finally {
     await page.close();
+    await service.close();
+  }
+});
+
+test('开始日期和时刻须一起填写，保存并刷新后仍显示所选本地时间', async ({ browser }) => {
+  const service = await startService();
+  const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' });
+  const page = await context.newPage();
+  const name = '虚构跨时区讲座';
+  try {
+    await page.goto(service.origin);
+    await page.getByLabel('用户名').fill(service.username);
+    await page.getByLabel('密码').fill(service.password);
+    await page.getByRole('button', { name: '登录工作台' }).click();
+    await page.getByRole('button', { name: /新建活动/ }).click();
+    await page.getByLabel('活动名称').fill(name);
+    const date = page.getByLabel('开始日期', { exact: true });
+    const time = page.getByLabel('开始时刻', { exact: true });
+    const submit = page.getByRole('button', { name: '创建并进入' });
+
+    await date.fill('2027-01-15');
+    await submit.click();
+    await expect(time).toBeFocused();
+    await date.fill('');
+    await time.fill('18:30');
+    await submit.click();
+    await expect(date).toBeFocused();
+    await date.fill('2027-01-15');
+    await submit.click();
+
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+    await page.reload();
+    await expect(page.locator('.activity-info')).toContainText('18:30');
+    expect(await service.json('/api/activities', undefined, service.owner)).toMatchObject([
+      { name, startsAt: '2027-01-16T02:30:00.000Z' },
+    ]);
+  } finally {
+    await context.close();
     await service.close();
   }
 });

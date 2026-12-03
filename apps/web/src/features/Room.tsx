@@ -2,10 +2,11 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from '@stagelink/contracts';
 import { RoomConnection, phaseLabel } from '../realtime/connection';
 import { FormFeedback } from '../components/FormFeedback';
-import { dateTime } from '../components/format';
+import { activityStartTime } from '../components/format';
 import { AttendanceForm, Publish, ReadinessForm, StationsStatus, TaskList } from './Tasks';
 import { Stations } from './Stations';
 import { Records } from './Records';
+import './room.css';
 
 export type RoomView = 'overview' | 'stations' | 'records';
 
@@ -39,11 +40,12 @@ export function Room({
   const member = snapshot?.staff.find((item) => item.id === session.actorId);
   const presenceCurrent = state.phase === 'live';
   const blocked = state.phase !== 'live' || state.action !== 'idle';
+  const toolbarFeedback = snapshot && !state.failed && state.action !== 'unknown';
   return (
-    <main className={'workspace ' + (manager ? '' : 'station-workspace')}>
+    <main className={'workspace live-room' + (manager ? '' : ' station-workspace')}>
       {manager && (
         <button className="back" onClick={back}>
-          ← 全部活动
+          全部活动
         </button>
       )}
       <div className="page-heading">
@@ -57,10 +59,10 @@ export function Room({
               {[
                 manager ? snapshot.activity.kind : snapshot.activity.name,
                 snapshot.activity.location,
-                snapshot.activity.startsAt ? dateTime(snapshot.activity.startsAt) : '',
+                snapshot.activity.startsAt ? activityStartTime(snapshot.activity.startsAt) : '',
               ]
                 .filter(Boolean)
-                .join(' / ')}
+                .join(' · ')}
             </p>
           )}
         </div>
@@ -70,28 +72,31 @@ export function Room({
         </span>
       </div>
       {snapshot && (
-        <nav className="room-tabs" aria-label="活动视图">
-          <button
-            aria-current={view === 'overview' ? 'page' : undefined}
-            onClick={() => setView('overview')}
-          >
-            {manager ? '现场总览' : '岗位任务'}
-          </button>
-          {manager && (
+        <div className="room-toolbar">
+          <nav className="room-tabs" aria-label="活动视图">
             <button
-              aria-current={view === 'stations' ? 'page' : undefined}
-              onClick={() => setView('stations')}
+              aria-current={view === 'overview' ? 'page' : undefined}
+              onClick={() => setView('overview')}
             >
-              岗位与邀请
+              {manager ? '现场总览' : '岗位任务'}
             </button>
-          )}
-          <button
-            aria-current={view === 'records' ? 'page' : undefined}
-            onClick={() => setView('records')}
-          >
-            执行记录
-          </button>
-        </nav>
+            {manager && (
+              <button
+                aria-current={view === 'stations' ? 'page' : undefined}
+                onClick={() => setView('stations')}
+              >
+                岗位与邀请
+              </button>
+            )}
+            <button
+              aria-current={view === 'records' ? 'page' : undefined}
+              onClick={() => setView('records')}
+            >
+              执行记录
+            </button>
+          </nav>
+          {toolbarFeedback && <FormFeedback message={state.feedback} />}
+        </div>
       )}
       {state.phase === 'unauthorized' && (
         <p role="alert" className="feedback error">
@@ -112,7 +117,7 @@ export function Room({
         </button>
       )}
       <div className="action-note">
-        <FormFeedback message={state.feedback} error={state.failed} />
+        {!toolbarFeedback && <FormFeedback message={state.feedback} error={state.failed} />}
         {state.action === 'unknown' && (
           <div className="button-row">
             <button
@@ -140,7 +145,7 @@ export function Room({
         <Stations snapshot={snapshot} blocked={blocked} />
       ) : manager ? (
         <>
-          <div className="stats">
+          <div className="stats" role="group" aria-label="活动现场数据">
             <div>
               <span>在线岗位</span>
               <strong>
@@ -173,7 +178,14 @@ export function Room({
               <strong>{snapshot.tasks.filter((task) => task.state === 'PENDING').length}</strong>
             </div>
           </div>
-          <div className="columns">
+          <div className="columns operations-layout">
+            <Publish
+              stations={snapshot.stations}
+              blocked={blocked}
+              send={connection.send}
+              publishedId={state.publishedId}
+              onAddStation={() => setView('stations')}
+            />
             <div className="stack">
               <StationsStatus snapshot={snapshot} presenceCurrent={presenceCurrent} />
               <TaskList
@@ -183,18 +195,12 @@ export function Room({
                 send={connection.send}
               />
             </div>
-            <Publish
-              stations={snapshot.stations}
-              blocked={blocked}
-              send={connection.send}
-              publishedId={state.publishedId}
-              onAddStation={() => setView('stations')}
-            />
           </div>
         </>
       ) : (
-        <div className="stack">
+        <div className="station-desk">
           {member && <AttendanceForm member={member} blocked={blocked} send={connection.send} />}
+          <TaskList snapshot={snapshot} stationMode blocked={blocked} send={connection.send} />
           {station && (
             <ReadinessForm
               key={station.id + station.readiness + station.note}
@@ -203,7 +209,6 @@ export function Room({
               send={connection.send}
             />
           )}
-          <TaskList snapshot={snapshot} stationMode blocked={blocked} send={connection.send} />
         </div>
       )}
     </main>
