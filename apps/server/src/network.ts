@@ -16,6 +16,26 @@ export function lanConfig(
   preferredIp = process.env.LAN_IP,
 ): Config {
   if (config.secure) throw new Error('生产环境请使用 HTTPS 部署和 npm start，不能使用局域网 HTTP 模式');
+  const origin = 'http://' + lanAddress(interfaces, preferredIp) + ':' + config.port;
+  return {
+    ...config,
+    host: '0.0.0.0',
+    publicBaseUrl: origin,
+    allowedOrigins: [
+      ...new Set([
+        ...config.allowedOrigins,
+        origin,
+        'http://localhost:' + config.port,
+        'http://127.0.0.1:' + config.port,
+      ]),
+    ],
+  };
+}
+
+export function lanAddress(
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+  preferredIp = process.env.LAN_IP,
+) {
   const addresses = new Set<string>();
   for (const [name, entries] of Object.entries(interfaces)) {
     if (
@@ -48,18 +68,5 @@ export function lanConfig(
         : '检测到多个局域网地址，请设置 LAN_IP 选择手机所在网络：' + candidates.join('、'),
     );
   }
-  const origin = 'http://' + (requested ?? candidates[0]) + ':' + config.port;
-  return {
-    ...config,
-    host: '0.0.0.0',
-    publicBaseUrl: origin,
-    allowedOrigins: [
-      ...new Set([
-        ...config.allowedOrigins,
-        origin,
-        'http://localhost:' + config.port,
-        'http://127.0.0.1:' + config.port,
-      ]),
-    ],
-  };
+  return requested ?? candidates[0];
 }

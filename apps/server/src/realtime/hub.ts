@@ -12,6 +12,7 @@ import { applyOperation, expirePending } from '../domain/commands.js';
 import { DomainError, forbidden } from '../domain/errors.js';
 import { resolveSession } from '../modules/auth.js';
 import { requireActivity, snapshot } from '../modules/activities.js';
+import { VoiceRooms } from './voice.js';
 
 interface Peer {
   socket: WebSocket;
@@ -24,11 +25,14 @@ interface Peer {
 export class Hub {
   private peers = new Set<Peer>();
   private timers: NodeJS.Timeout[] = [];
+  private voice: VoiceRooms;
   constructor(
     private db: Store,
     private config: Config,
     private now: () => number,
-  ) {}
+  ) {
+    this.voice = new VoiceRooms(db, config, now);
+  }
 
   online(activityId: string) {
     return [
@@ -66,6 +70,7 @@ export class Hub {
   }
 
   invalidateSessions() {
+    this.voice.invalidateSessions();
     for (const peer of this.peers) this.active(peer);
   }
 
@@ -171,6 +176,7 @@ export class Hub {
   }
 
   install(app: FastifyInstance, credentials: (req: FastifyRequest) => Pick<Peer, 'hash' | 'session'>) {
+    this.voice.install(app, credentials);
     app.get<{ Querystring: { activityId?: string } }>(
       '/ws',
       {
@@ -193,13 +199,19 @@ export class Hub {
 
     this.timers.push(
       setInterval(() => {
+        this.voice.heartbeat();
         for (const peer of this.peers) {
           if (Date.now() - peer.lastPong >= this.config.heartbeatTimeoutMs) peer.socket.terminate();
           else if (peer.socket.readyState === 1 && this.active(peer)) peer.socket.ping();
         }
       }, this.config.heartbeatMs),
     );
-    this.timers.push(setInterval(() => this.expire(), 1000));
+    this.timers.push(
+      setInterval(() => {
+        this.expire();
+        this.voice.expireTurns();
+      }, 1000),
+    );
     this.timers.push(
       setInterval(() => {
         this.expire();
@@ -208,6 +220,7 @@ export class Hub {
     );
     this.timers.forEach((t) => t.unref());
     app.addHook('preClose', async () => {
+      this.voice.close();
       for (const timer of this.timers) clearInterval(timer);
       const closing = [...this.peers];
       this.peers.clear();

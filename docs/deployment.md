@@ -1,5 +1,27 @@
 # 部署与数据恢复
 
+## 小组云端试测
+
+Railway Free 提供受手机浏览器信任的 HTTPS 域名、WebSocket 和一块 0.5 GB 持久卷，适合间歇性的课程测试。空闲服务会休眠，再次访问时可能要等几秒。免费额度用完会暂停服务，现有卷会保留。新账户先进入 Trial，请在用量页确认所用方案和试用结束后的 Free 切换步骤。[免费方案](https://docs.railway.com/pricing/free-plan) · [网络协议](https://docs.railway.com/networking/public-networking/specs-and-limits)
+
+1. 在自己的 Railway 免费工作区创建私有项目和一个空服务。在服务上挂载一个卷到 `/app/data`，保留一个副本。服务用 SQLite 保存账号、活动和回执，对讲话筒由同一进程协调。启动时会检查挂载，缺少卷会报告错误。
+2. 在服务的 Networking 中生成平台域名，目标端口设为 `3000`，并将服务变量 `PORT` 设为同一个端口。服务的 Healthcheck Path 填 `/api/health`。平台会识别根目录的 Dockerfile。程序使用 `RAILWAY_PUBLIC_DOMAIN` 生成邀请、校验来源。若使用自有域名，可显式设置 `PUBLIC_BASE_URL=https://你的域名`。使用平台默认域名即可测试。
+3. 在服务 Variables 中设置随机的 `MANAGER_REGISTRATION_CODE`，私下发给需要新建活动的组员。负责人注册时输入一次，已有账号照常登录，岗位成员直接兑换个人邀请。在其他环境中，留空时允许自助注册。
+4. 在本机仓库根目录运行 `npm run package:cloud -- ..`，记下末行输出的**新目录**。这会在仓库旁新建独立的上传目录，其中包含运行用 JavaScript、网页资源、依赖清单和容器配置。数据库、测试、源码目录、证书、环境文件和 Git 历史均在这个目录之外。云服务商会接收运行程序并处理云端测试数据，浏览器会下载前端资源。库中使用虚构活动和组员自选的测试称呼。
+5. 使用 Railway CLI 登录并选择刚创建的项目、环境与服务。在下列命令中替换目录占位符。运行上传命令前用 `railway status` 核对目标。每次更新都使用新生成的部署目录，复用原服务和持久卷。[CLI 部署说明](https://docs.railway.com/cli/up)
+
+```powershell
+Set-Location -LiteralPath "上一步输出的完整部署目录"
+railway login
+railway link
+railway status
+railway up .
+```
+
+**验收**　用手机流量访问新域名下的 `/api/health`，应返回 `{"ok":true}`。电脑从同一云端域名注册负责人、新建测试活动并签发个人邀请。手机扫码后在 Safari 或 Chrome 加入岗位并确认到岗，两端进入同一频道收听、轮流讲话，再切到任务页做一笔回执。语音经服务器实时转发，应用不存录音。关闭电脑后，可让两部手机重新打开工作台并各自加入同一岗位的频道测试。重启云服务后用原浏览器确认活动和回执仍在，重新加入对讲即可。[持久卷说明](https://docs.railway.com/volumes/reference)
+
+给老师发**云端首页**，并私下提供独立的演示账号。可先在该账号里创建虚构活动和岗位，老师登录便能查看并操作。若要体验岗位人员一侧，演示时再生成一个个人二维码。岗位邀请默认 30 分钟内有效、可兑换一次，加入后可收藏同一域名下的 `/station` 以便返回。
+
 ## 电脑与手机的日常启动
 
 先按 [README](../README.md) 安装依赖。让电脑和手机连接同一个允许设备互访的 Wi-Fi，在项目根目录运行以下命令。
@@ -55,7 +77,7 @@ LAN_IP=192.168.1.5 npm run start:lan
 
 ## 容器
 
-镜像内以 node 用户运行。单个命名卷挂载 `/app/data`，只发布网页/API 端口。Compose 默认将端口绑定到宿主机回环。需局域网演示时另设 `BIND_ADDRESS=0.0.0.0`，并按前述步骤配置真实可达的来源。
+镜像内以 node 用户运行。单个命名卷挂载 `/app/data`，只发布网页/API 端口。Compose 默认将端口绑定到宿主机回环。需局域网演示时另设 `BIND_ADDRESS=0.0.0.0`，并按前述步骤配置真实可达的来源。小组试用时，可在本地 `.env` 设置 `MANAGER_REGISTRATION_CODE`，再运行下方命令使注册码在容器内生效。
 
 ```powershell
 docker compose up -d --build
@@ -65,6 +87,24 @@ docker compose ps
 打开网页即可注册负责人账号。若演示需要示例活动，在完成网页注册后，将命令中的用户名替换为实际账号，运行 `docker compose exec -e ADMIN_USERNAME=你的演示用户名 stagelink node apps/server/dist/cli.js seed`。
 
 可运行 `docker compose up -d --force-recreate` 后重新登录核对活动和记录。保留卷名及 Compose 项目名，`down -v` 会移除数据卷。
+
+## 局域网 HTTPS 试音
+
+Windows 电脑使用 PowerShell 7.3 或更高版本，在项目根目录运行以下命令。把示例 IP 替换为电脑当前 Wi-Fi 网卡的私有 IPv4。首次签发证书和信任根证书只需执行一次。
+
+```powershell
+$env:LAN_IP = '192.168.1.5'
+./scripts/New-StageLinkLanCertificate.ps1 -LanIP $env:LAN_IP
+certutil.exe -user -addstore Root data/lan-https/StageLink-LAN-Root.cer
+npm run build
+npm run start:lan:https
+```
+
+在 Windows 确认窗口核对签发时输出的证书名称。将 `data/lan-https/StageLink-iPhone.mobileconfig` 通过自己的设备或邮箱交给 iPhone，该描述文件只含公开根证书。安装后在「设置 → 通用 → 关于本机 → 证书信任设置」中对同名证书开启完全信任。Android 可在系统的 CA 证书安装入口导入 `StageLink-LAN-Root.cer`。服务器私钥 `server-key.pem` 仅留在电脑本地。[Apple 的安装与信任说明](https://support.apple.com/zh-cn/102390)
+
+两端先在浏览器打开终端显示的 HTTPS 地址。负责人登录后，在「岗位与邀请」给新成员生成邀请，已有名额可点「补发加入链接」。手机用同一 Wi-Fi 和 Safari 或 Chrome 打开该链接并加入。两端进入同一岗位对讲频道，点「加入收听」，再轮流点「开始讲话」。该模式沿用项目数据库，WebSocket 使用相同地址和端口的 WSS，邀请和登录 Cookie 按 HTTPS 来源签发。
+
+下次在同一地址只需 `npm run start:lan:https`。证书绑定 IP，有效期 30 天。地址变化或证书到期时，先停服，移走旧的本地证书目录，用新地址重新签发并在设备上替换信任。试用结束后可在 iPhone「设置 → 通用 → VPN 与设备管理」移除该测试描述文件，在 Windows 当前用户的「受信任的根证书颁发机构」中按签发时的名称移除对应证书。
 
 ## HTTPS/WSS
 

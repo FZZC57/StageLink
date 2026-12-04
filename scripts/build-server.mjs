@@ -6,6 +6,7 @@ await build({
   entryPoints: [
     'apps/server/src/index.ts',
     'apps/server/src/lan.ts',
+    'apps/server/src/lan-https.ts',
     'apps/server/src/cli.ts',
     'apps/server/src/backup.ts',
   ],

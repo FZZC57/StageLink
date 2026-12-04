@@ -14,7 +14,7 @@ function managerActivitySearch(path: URL) {
   if (!activity) return '';
   const search = new URLSearchParams({ activity });
   const view = path.searchParams.get('view');
-  if (view === 'stations' || view === 'records') search.set('view', view);
+  if (view === 'stations' || view === 'records' || view === 'voice') search.set('view', view);
   return '?' + search.toString();
 }
 
@@ -136,7 +136,7 @@ export function App() {
         : path.searchParams.get('activity');
   const requestedView = path.searchParams.get('view');
   const view =
-    requestedView === 'records' || (role === 'manager' && requestedView === 'stations')
+    requestedView === 'records' || requestedView === 'voice' || (role === 'manager' && requestedView === 'stations')
       ? requestedView
       : 'overview';
   function setView(next: RoomView) {

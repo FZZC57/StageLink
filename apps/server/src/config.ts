@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MAX_REGISTRATION_CODE_LENGTH } from '@stagelink/contracts';
 
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -14,7 +15,10 @@ export function readConfig() {
   const envFile = resolve(root, '.env');
   if (existsSync(envFile)) process.loadEnvFile(envFile);
   const port = integer('PORT', 3000, 1, 65535);
-  const publicUrl = new URL(process.env.PUBLIC_BASE_URL || 'http://localhost:' + port);
+  const platformDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
+  const publicUrl = new URL(
+    process.env.PUBLIC_BASE_URL || (platformDomain ? 'https://' + platformDomain : 'http://localhost:' + port),
+  );
   const secure = process.env.NODE_ENV === 'production';
   if (!['http:', 'https:'].includes(publicUrl.protocol) || publicUrl.origin + '/' !== publicUrl.href) {
     throw new Error('PUBLIC_BASE_URL 应是网页对外使用的完整来源地址');
@@ -25,7 +29,15 @@ export function readConfig() {
   if (origins.some((o) => new URL(o).origin !== o || (secure && !o.startsWith('https://')))) {
     throw new Error('ALLOWED_ORIGINS 包含无效来源');
   }
+  const managerRegistrationCode = process.env.MANAGER_REGISTRATION_CODE || undefined;
+  if (
+    managerRegistrationCode &&
+    (!managerRegistrationCode.trim() || managerRegistrationCode.length > MAX_REGISTRATION_CODE_LENGTH)
+  ) {
+    throw new Error('MANAGER_REGISTRATION_CODE 需要有效的注册码');
+  }
   return {
+    ...(managerRegistrationCode && { managerRegistrationCode }),
     host: process.env.HOST || '127.0.0.1',
     port,
     publicBaseUrl: publicUrl.origin,

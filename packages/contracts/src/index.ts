@@ -17,8 +17,14 @@ export const activityInputSchema = z
   })
   .strict();
 export const stationInputSchema = z.object({ name, description: description.default('') }).strict();
+export const REGISTRATION_CODE_REQUIRED = 'REGISTRATION_CODE_REQUIRED';
+export const MAX_REGISTRATION_CODE_LENGTH = 256;
 export const registerSchema = z
-  .object({ username: name, password: z.string().min(10).max(200) })
+  .object({
+    username: name,
+    password: z.string().min(10).max(200),
+    registrationCode: z.string().max(MAX_REGISTRATION_CODE_LENGTH).optional(),
+  })
   .strict();
 export const loginSchema = z
   .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
@@ -182,3 +188,19 @@ export type ServerMessage = z.infer<typeof serverMessageSchema>;
 export type BusinessEvent = z.infer<typeof businessEventSchema>;
 export type Snapshot = z.infer<typeof snapshotSchema>;
 export type OperationResult = z.infer<typeof resultSchema>;
+
+export const VOICE_SAMPLE_RATE = 16_000;
+export const VOICE_FRAME_SAMPLES = 640;
+export const voiceClientMessageSchema = z.object({ type: z.enum(['talk', 'release']) }).strict();
+export const voiceStateSchema = z.object({
+  type: z.literal('state'),
+  listeners: z.number().int().positive(),
+  speaker: z.string().nullable(),
+  selfSpeaking: z.boolean(),
+});
+export const voiceServerMessageSchema = z.discriminatedUnion('type', [
+  voiceStateSchema,
+  z.object({ type: z.literal('error'), message: z.string() }),
+]);
+export type VoiceState = z.infer<typeof voiceStateSchema>;
+export type VoiceServerMessage = z.infer<typeof voiceServerMessageSchema>;

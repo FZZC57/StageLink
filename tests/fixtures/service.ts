@@ -17,7 +17,7 @@ async function availablePort() {
   return address.port;
 }
 
-export async function startService() {
+export async function startService(options: { managerRegistrationCode?: string } = {}) {
   const port = await availablePort();
   const origin = 'http://127.0.0.1:' + port;
   const directory = mkdtempSync(join(tmpdir(), 'stagelink-test-'));
@@ -29,6 +29,7 @@ export async function startService() {
     const app = await createApp({
       config: {
         databasePath,
+        managerRegistrationCode: options.managerRegistrationCode,
         publicBaseUrl: origin,
         allowedOrigins: [origin],
         secure: false,

@@ -16,10 +16,16 @@ declare module 'fastify' {
   }
 }
 
-export async function createApp(options: { config?: Partial<Config>; now?: () => number } = {}) {
+export type TlsCredentials = { cert: Buffer; key: Buffer };
+
+export async function createApp(options: {
+  config?: Partial<Config>;
+  tls?: TlsCredentials;
+  now?: () => number;
+} = {}) {
   const config = { ...readConfig(), ...options.config };
   const now = options.now ?? Date.now;
-  const app = Fastify({ bodyLimit: 8192 });
+  const app = Fastify({ bodyLimit: 8192, ...(options.tls && { https: options.tls }) });
   const db = new Store(config.databasePath);
   app.decorate('db', db);
   app.addHook('onClose', async () => db.close());

@@ -1,8 +1,8 @@
-import { createApp } from './app.js';
+import { createApp, type TlsCredentials } from './app.js';
 import type { Config } from './config.js';
 
-export async function startServer(config: Config) {
-  const app = await createApp({ config });
+export async function startServer(config: Config, tls?: TlsCredentials) {
+  const app = await createApp({ config, tls });
   try {
     await app.listen({ host: config.host, port: config.port });
   } catch (error) {

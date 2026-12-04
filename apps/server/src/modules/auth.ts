@@ -1,19 +1,27 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { registerSchema, type Session } from '@stagelink/contracts';
+import { registerSchema, REGISTRATION_CODE_REQUIRED, type Session } from '@stagelink/contracts';
 import type { Store } from '../persistence/store.js';
 import { DomainError, unauthorized } from '../domain/errors.js';
 import { recordEvent } from './activities.js';
 
 const deriveKey = promisify(scrypt);
 const token = () => randomBytes(32).toString('base64url');
-export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+const sha256 = (value: string) => createHash('sha256').update(value).digest();
+export const digest = (value: string) => sha256(value).toString('hex');
 
-async function prepareAccount(input: unknown) {
+async function prepareAccount(input: unknown, requiredCode?: string) {
   const parsed = registerSchema.safeParse(input);
   if (!parsed.success)
     throw new DomainError('INVALID_INPUT', '用户名应为 1–80 字符，密码应为 10–200 字符');
-  const { username, password } = parsed.data;
+  const { username, password, registrationCode } = parsed.data;
+  if (requiredCode && !timingSafeEqual(sha256(registrationCode ?? ''), sha256(requiredCode))) {
+    throw new DomainError(
+      REGISTRATION_CODE_REQUIRED,
+      registrationCode ? '负责人注册码有误，请核对后重试。' : '此站点需要负责人注册码，请向部署者索取。',
+      403,
+    );
+  }
   const salt = randomBytes(16).toString('hex');
   const key = (await deriveKey(password, salt, 64)) as Buffer;
   return { username, passwordHash: salt + ':' + key.toString('hex') };
@@ -61,8 +69,9 @@ export async function registerManager(
   now: number,
   ttl: number,
   previous: string[],
+  requiredCode?: string,
 ) {
-  const account = await prepareAccount(input);
+  const account = await prepareAccount(input, requiredCode);
   return db.write(() => {
     const id = insertManager(db, account);
     return issueManagerSession(db, id, now + ttl, previous);

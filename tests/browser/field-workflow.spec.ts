@@ -5,6 +5,38 @@ function openStation(page: Page, name: string) {
   return page.getByRole('button', { name: '查看' + name + '详情', exact: true }).click();
 }
 
+test('小组测试站按需提示负责人注册码并保留已填账号和密码', async ({ page }) => {
+  const registrationCode = '虚构测试组专用';
+  const service = await startService({ managerRegistrationCode: registrationCode });
+  try {
+    await page.goto(service.origin + '/register');
+    const code = page.getByLabel('负责人注册码', { exact: true });
+    const username = page.getByLabel('用户名', { exact: true });
+    const password = page.getByLabel('密码', { exact: true });
+    const submit = page.getByRole('button', { name: '注册并进入工作台' });
+    await expect(code).toHaveCount(0);
+    await username.fill('虚构现场负责人');
+    await password.fill(service.password);
+    await submit.click();
+    await expect(code).toBeFocused();
+    await expect(username).toHaveValue('虚构现场负责人');
+    await expect(password).toHaveValue(service.password);
+    await code.fill('虚构的错误注册码');
+    await submit.click();
+    await expect(page.getByRole('alert')).toContainText('注册码有误');
+    await code.fill(registrationCode);
+    await submit.click();
+    await expect(page.getByRole('heading', { name: '活动工作台' })).toBeVisible();
+
+    const activity = await service.activity('虚构试用活动', '讲座');
+    const station = await service.station(activity.id, '虚构岗位');
+    await station.join();
+  } finally {
+    await page.close();
+    await service.close();
+  }
+});
+
 test('新负责人自行注册、建立活动，退出后能从原活动地址登录返回', async ({ page }) => {
   const service = await startService();
   const username = '虚构讲座负责人';

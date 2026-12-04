@@ -6,8 +6,9 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 3000
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:${PORT:-3000}}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      MANAGER_REGISTRATION_CODE: ${MANAGER_REGISTRATION_CODE:-}
       NODE_ENV: ${NODE_ENV:-development}
       SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-30000}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}

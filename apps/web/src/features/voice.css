@@ -1,0 +1,32 @@
+.voice-panel {
+  max-width: 620px;
+  display: grid;
+  gap: 16px;
+}
+.voice-panel .voice-status {
+  display: grid;
+  gap: 3px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+}
+.voice-status span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.voice-monitor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 16px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.voice-monitor button {
+  min-height: 44px;
+}

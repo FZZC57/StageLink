@@ -5,7 +5,7 @@
 | 方法与路径 | 请求与身份 | 成功响应 |
 | --- | --- | --- |
 | GET /api/health | 无需会话，探测 SQLite | 200 `{"ok":true}` |
-| POST /api/register | 无需会话，`{username,password}`，用户名去除首尾空白后 1–80 字符，密码 10–200 字符 | 201 负责人会话（含 username）与 HttpOnly Cookie，重名返回 409 USERNAME_TAKEN |
+| POST /api/register | 无需会话，用户名去除首尾空白后 1–80 字符，密码 10–200 字符。启用负责人注册码时，请在 `{username,password}` 中加上 `registrationCode` | 201 负责人会话与 HttpOnly Cookie。注册码缺失或错误返回 403 `REGISTRATION_CODE_REQUIRED`，重名返回 409 `USERNAME_TAKEN` |
 | POST /api/login | `{username,password}` | 200 会话与 HttpOnly Cookie |
 | GET /api/session | 已登录 | 200 `{role,actorId,activityId,stationId}`，负责人另含 username |
 | POST /api/logout | 当前页面选择的会话 | 204，清理该角色的 Cookie 和服务端会话 |

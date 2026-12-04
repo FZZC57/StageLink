@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Session } from '@stagelink/contracts';
-import { api, errorMessage } from '../api';
+import {
+  MAX_REGISTRATION_CODE_LENGTH,
+  REGISTRATION_CODE_REQUIRED,
+  type Session,
+} from '@stagelink/contracts';
+import { api, ApiError, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 import './access.css';
 
@@ -23,9 +27,11 @@ export function Access({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [switching, setSwitching] = useState(false);
+  const [invalidInvite, setInvalidInvite] = useState(false);
+  const [codeRequired, setCodeRequired] = useState(false);
   const joining = mode === 'station';
   const registering = mode === 'register';
-  const showForm = !joining || (token !== null && (!hasStationSession || switching));
+  const showForm = !joining || (Boolean(token) && !invalidInvite && (!hasStationSession || switching));
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -42,10 +48,18 @@ export function Access({
         : await api<Session>(registering ? '/register' : '/login', {
             username,
             password: data.get('password'),
+            ...(registering && codeRequired && { registrationCode: data.get('registrationCode') }),
           });
       onSession(session);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (joining && cause instanceof ApiError && cause.code === 'INVALID_INVITE') {
+        setInvalidInvite(true);
+      } else {
+        if (registering && cause instanceof ApiError && cause.code === REGISTRATION_CODE_REQUIRED) {
+          setCodeRequired(true);
+        }
+        setError(errorMessage(cause));
+      }
     } finally {
       setPending(false);
     }
@@ -72,9 +86,11 @@ export function Access({
             {hasStationSession
               ? '这个浏览器已登录岗位，可以直接回去查看指令和回执。'
               : joining
-                ? token === null
-                  ? '请用本人的邀请链接加入。如果已在其他浏览器加入，可回到原浏览器打开岗位工作台。'
-                  : '每份邀请仅供一人使用，请填写本人的称呼。'
+                ? invalidInvite
+                  ? '已加入的成员可以用原浏览器打开岗位工作台。换设备或首次加入时，请负责人补发本人原名额的邀请。'
+                  : token
+                    ? '每份邀请仅供一人使用，请填写本人的称呼。'
+                    : '请打开本人的完整邀请链接。如果已在其他浏览器加入，可回到原浏览器打开岗位工作台。'
                 : registering
                   ? '注册后即可创建活动、邀请组员。'
                   : '登录后即可管理活动、岗位和现场指令。'}
@@ -85,12 +101,18 @@ export function Access({
             <a className="primary wide" href="/station">
               返回我的岗位
             </a>
-            {token && !switching && (
+            {token && !switching && !invalidInvite && (
               <button className="text-button" onClick={() => setSwitching(true)}>
                 改用这份邀请
               </button>
             )}
           </div>
+        )}
+        {joining && token === '' && (
+          <FormFeedback error message="链接缺少邀请凭据，请向负责人索取完整链接。" />
+        )}
+        {invalidInvite && (
+          <FormFeedback error message="链接已失效或已使用。请使用负责人最新发送给你的邀请。" />
         )}
         {sessionEnded && (
           <FormFeedback
@@ -135,6 +157,22 @@ export function Access({
                     aria-describedby={registering ? 'password-hint' : undefined}
                   />
                 </div>
+                {registering && codeRequired && (
+                  <div className="access-field">
+                    <label htmlFor="registration-code">负责人注册码</label>
+                    <input
+                      id="registration-code"
+                      name="registrationCode"
+                      type="password"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={MAX_REGISTRATION_CODE_LENGTH}
+                      autoFocus
+                      required
+                    />
+                  </div>
+                )}
               </div>
             )}
             {registering && (
@@ -151,12 +189,7 @@ export function Access({
                 </div>
               </div>
             )}
-            {joining && !token && (
-              <p role="alert" className="feedback error">
-                链接缺少邀请凭据，请向负责人索取完整链接。
-              </p>
-            )}
-            <button className="primary wide" disabled={pending || (joining && !token)}>
+            <button className="primary wide" disabled={pending}>
               {pending
                 ? '正在提交…'
                 : joining

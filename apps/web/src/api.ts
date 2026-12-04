@@ -4,6 +4,7 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly code?: string,
   ) {
     super(message);
   }
@@ -25,7 +26,7 @@ export async function api<T>(
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, error.message || '请求未成功，请重试');
+    throw new ApiError(response.status, error.message || '请求未成功，请重试', error.code);
   }
   if (response.status === 204) return undefined as T;
   const body = await response.text();

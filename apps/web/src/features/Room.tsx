@@ -8,9 +8,10 @@ import { StationOverview } from './StationOverview';
 import { TaskList } from './TaskList';
 import { Stations } from './Stations';
 import { Records } from './Records';
+import { VoicePanel } from './VoicePanel';
 import './room.css';
 
-export type RoomView = 'overview' | 'stations' | 'records';
+export type RoomView = 'overview' | 'stations' | 'records' | 'voice';
 
 export function Room({
   session,
@@ -92,6 +93,12 @@ export function Room({
               </button>
             )}
             <button
+              aria-current={view === 'voice' ? 'page' : undefined}
+              onClick={() => setView('voice')}
+            >
+              岗位对讲
+            </button>
+            <button
               aria-current={view === 'records' ? 'page' : undefined}
               onClick={() => setView('records')}
             >
@@ -141,9 +148,22 @@ export function Room({
           </div>
         )}
       </div>
+      {snapshot && state.phase === 'live' && (
+        <VoicePanel
+          activityId={activityId}
+          session={session}
+          stations={snapshot.stations}
+          expanded={view === 'voice'}
+          openVoice={() => setView('voice')}
+        />
+      )}
       {!snapshot ? (
         state.phase !== 'forbidden' &&
         state.phase !== 'unauthorized' && <p className="empty">正在等待服务器同步活动数据…</p>
+      ) : view === 'voice' ? (
+        state.phase !== 'live' && (
+          <p className="empty">活动连接恢复后，可以重新加入对讲频道。</p>
+        )
       ) : view === 'records' ? (
         <Records snapshot={snapshot} role={session.role} />
       ) : view === 'stations' && manager ? (

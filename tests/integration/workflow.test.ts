@@ -3,6 +3,33 @@ import { WebSocket } from 'ws';
 import { Peer } from '../fixtures/peer.js';
 import { startService, type TestService } from '../fixtures/service.js';
 
+it('私有试用的负责人注册受注册码和频率限制，失败后原账号仍可登录', async () => {
+  const registrationCode = '虚构小组注册码';
+  const service = await startService({ managerRegistrationCode: registrationCode });
+  try {
+    const account = { username: '虚构比赛负责人', password: service.password };
+    for (const code of [undefined, '无效', 'a', 'b', 'c']) {
+      const response = await service.http('/api/register', { ...account, registrationCode: code });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'REGISTRATION_CODE_REQUIRED' });
+      expect(response.headers.has('set-cookie')).toBe(false);
+    }
+    const valid = { ...account, registrationCode };
+    expect((await service.http('/api/register', valid)).status).toBe(429);
+    const login = await service.http('/api/login', {
+      username: service.username,
+      password: service.password,
+    });
+    expect(login.status).toBe(200);
+    service.at(service.now() + 60_000);
+    const created = await service.http('/api/register', valid);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ role: 'manager', username: account.username });
+  } finally {
+    await service.close();
+  }
+});
+
 describe('真实 SQLite 与 WebSocket 的活动协同', () => {
   let service: TestService;
   let peers: Peer[];

@@ -154,6 +154,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       time,
       config.sessionTtlMs,
       previous.map(({ hash }) => hash),
+      config.managerRegistrationCode,
     );
     return reply.code(201).send(establish(reply, secret, previous));
   });
