@@ -11,6 +11,7 @@ import { digest, join, resolveSession } from '../../apps/server/src/modules/auth
 import {
   createInvitations,
   renewInvitation,
+  replaceMember,
   withdrawInvitation,
 } from '../../apps/server/src/modules/staff.js';
 import { migrations } from '../../apps/server/src/persistence/schema.js';
@@ -388,6 +389,40 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     }
   });
 
+  it('升级已有个人回执的 v6 库后，旧成员继续在册，换人后仍保留原回执', () => {
+    const file = pathJoin(directory, 'handover-v6.sqlite');
+    const old = new Database(file);
+    try {
+      for (const migration of migrations.slice(0, 6)) old.exec(migration);
+      old.pragma('user_version = 6');
+      old.exec(`
+        INSERT INTO users VALUES('owner','虚构负责人','fixture');
+        INSERT INTO activities VALUES('event','owner','虚构交接','','','','',0);
+        INSERT INTO stations VALUES('desk','event','虚构签到岗','','READY','');
+        INSERT INTO station_members VALUES('first','desk','虚构小林',10,20,1);
+        INSERT INTO commands VALUES('task','event','虚构清点任务',NULL,30);
+        INSERT INTO command_targets(activity_id,command_id,station_id,status,acknowledged_at,tracks_members)
+          VALUES('event','task','desk','ACKNOWLEDGED',40,1);
+        INSERT INTO command_member_receipts VALUES('task','desk','first',40);
+      `);
+    } finally {
+      old.close();
+    }
+    const upgraded = new Store(file);
+    try {
+      const view = () => snapshot(upgraded, 'event', owner, []);
+      expect(view().attendance).toEqual([{ stationId: 'desk', invitedCount: 1, arrivedCount: 1 }]);
+      expect(view().tasks[0].memberReceipts).toEqual([{ memberId: 'first', acknowledgedAt: 40 }]);
+      replaceMember(upgraded, 'event', 'desk', 'first', 50, 1000);
+      expect(view().tasks[0].memberReceipts).toEqual([
+        { memberId: 'first', acknowledgedAt: 40, memberName: '虚构小林', replaced: true },
+      ]);
+      expect(view().attendance).toEqual([{ stationId: 'desk', invitedCount: 1, arrivedCount: 0 }]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it('撤回未使用名额与记录一起提交，重复撤回和再次增员不会覆盖其他名额', () => {
     const [first, second, third] = createInvitations(db, activityId, stationId, 3, 30, 90).invitations;
     const remove = () => withdrawInvitation(db, activityId, stationId, second.memberId, 100);
@@ -410,14 +445,14 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     expect(join(db, renewed.token, 125, 20).event.type).toBe('staff.joined');
   });
 
-  it('加入事件失败时，消费邀请码、改名和会话替换一起回滚', () => {
+  it('本人换设备时，加入事件写入失败会回滚邀请码消费和会话替换', () => {
     const first = createInvitations(db, activityId, stationId, 1, 30, 1000).invitations[0];
     const original = join(db, first.token, 40, 1000, '虚构原姓名');
     const renewed = renewInvitation(db, activityId, stationId, first.memberId, 50, 1000).invitation;
     const before = db.one('SELECT seq FROM activities WHERE id=?', activityId);
     db.connection.exec(`CREATE TEMP TRIGGER reject_join BEFORE INSERT ON events
       WHEN NEW.type='staff.joined' BEGIN SELECT RAISE(ABORT,'test join failure'); END;`);
-    expect(() => join(db, renewed.token, 60, 1000, '不应保存的姓名')).toThrow('test join failure');
+    expect(() => join(db, renewed.token, 60, 1000, '虚构原姓名')).toThrow('test join failure');
     expect(member(first.memberId)?.name).toBe('虚构原姓名');
     expect(resolveSession(db, digest(original.secret), 61).actorId).toBe(first.memberId);
     expect(db.one('SELECT token_hash FROM invites WHERE member_id=?', first.memberId)).toEqual({
@@ -425,7 +460,35 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     });
     expect(db.one('SELECT seq FROM activities WHERE id=?', activityId)).toEqual(before);
     db.connection.exec('DROP TRIGGER reject_join');
-    expect(join(db, renewed.token, 62, 1000, '虚构新姓名').event.type).toBe('staff.joined');
+    expect(join(db, renewed.token, 62, 1000, '虚构原姓名').event.type).toBe('staff.joined');
+  });
+
+  it('换人事件写失败时保留原会话、名额和补发邀请，重试成功后可查原到岗记录', () => {
+    const [first] = createInvitations(db, activityId, stationId, 1, 30, 1000).invitations;
+    const original = join(db, first.token, 40, 1000, '虚构原成员');
+    const session = resolveSession(db, digest(original.secret), 45);
+    const arrival: Operation = {
+      protocolVersion: 1, type: 'arrive', requestId: 'arrive', activityId, payload: {},
+    };
+    expect(applyOperation(db, arrival, session, () => 46).result.ok).toBe(true);
+    const renewed = renewInvitation(db, activityId, stationId, first.memberId, 50, 1000).invitation;
+    const before = snapshot(db, activityId, owner, []);
+    const replace = () => replaceMember(db, activityId, stationId, first.memberId, 60, 1000);
+    db.connection.exec(`CREATE TEMP TRIGGER reject_handover BEFORE INSERT ON events
+      WHEN NEW.type='staff.replaced' BEGIN SELECT RAISE(ABORT,'test handover failure'); END;`);
+    expect(replace).toThrow('test handover failure');
+    expect(snapshot(db, activityId, owner, [])).toEqual(before);
+    expect(count('station_members')).toBe(1);
+    expect(resolveSession(db, digest(original.secret), 61)).toEqual(session);
+    expect(db.one('SELECT token_hash FROM invites WHERE member_id=?', first.memberId)).toEqual({
+      token_hash: digest(renewed.token),
+    });
+    db.connection.exec('DROP TRIGGER reject_handover');
+    const successor = replace();
+    expect(successor.events.map((event) => event.type)).toEqual(['staff.replaced']);
+    expect(member(first.memberId)).toMatchObject({ name: '虚构原成员', arrivedAt: 46 });
+    expect(member(successor.invitation.memberId)?.arrivedAt).toBeNull();
+    expect(db.connection.pragma('foreign_key_check')).toEqual([]);
   });
 
   it('SQLite 复合外键和成员唯一会话防止邀请、Cookie 串岗', () => {

@@ -119,4 +119,5 @@ export const migrations = [
     FOREIGN KEY(station_id,member_id) REFERENCES station_members(station_id,id) ON DELETE CASCADE
   );
   CREATE INDEX receipts_by_member ON command_member_receipts(station_id,member_id);`,
+  `ALTER TABLE station_members ADD COLUMN replaced_at INTEGER;`,
 ];

@@ -8,6 +8,7 @@ import { attendanceLabel, dateTime } from '../components/format';
 import { InvitationLink, type Invite } from './InvitationLink';
 
 type StaffMember = Snapshot['staff'][number];
+type MemberAction = 'renew' | 'withdraw' | 'replace';
 
 const INVITATION_COLLAPSE_THRESHOLD = 3;
 
@@ -28,7 +29,10 @@ function StationInvitations({
   const [invitations, setInvitations] = useState<Record<string, Invite>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [listMode, setListMode] = useState<'auto' | 'open' | 'closed'>('auto');
-  const [confirmWithdrawal, setConfirmWithdrawal] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    memberId: string;
+    action: 'withdraw' | 'replace';
+  } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -52,12 +56,12 @@ function StationInvitations({
   function collapseAll() {
     setListMode('closed');
     setExpanded(null);
-    setConfirmWithdrawal(null);
+    setConfirmation(null);
   }
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setConfirmWithdrawal(null);
+    setConfirmation(null);
     setPending('batch');
     setError('');
     setNotice('');
@@ -78,36 +82,32 @@ function StationInvitations({
       setPending(null);
     }
   }
-  async function renew(memberId: string) {
-    setConfirmWithdrawal(null);
-    setPending(memberId);
+  async function updateMember(member: StaffMember, action: MemberAction) {
+    if (action === 'renew') setConfirmation(null);
+    setPending(action + '/' + member.id);
     setError('');
     setNotice('');
     try {
-      const invite = await api<Invite>(base + '/' + memberId + '/renew', {});
-      setInvitations((saved) => ({ ...saved, [memberId]: invite }));
-      setExpanded(memberId);
-      setNotice('已补发此人的邀请，岗位应到人数不变。旧链接已失效，新设备加入后此人的旧设备退出。');
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setPending(null);
-    }
-  }
-  async function withdraw(member: StaffMember) {
-    setPending('withdraw');
-    setError('');
-    setNotice('');
-    try {
-      await api(base + '/' + member.id + '/withdraw', {});
+      const invite = await api<Invite | undefined>(base + '/' + member.id + '/' + action, {});
       setInvitations((saved) => {
         const next = { ...saved };
         delete next[member.id];
+        if (invite) next[invite.memberId] = invite;
         return next;
       });
-      setExpanded((id) => (id === member.id ? null : id));
-      setConfirmWithdrawal(null);
-      setNotice('已撤回「' + member.name + '」的名额。');
+      setExpanded((id) => invite?.memberId ?? (id === member.id ? null : id));
+      setConfirmation(null);
+      if (action === 'replace') {
+        setNotice('已换下「' + member.name + '」。请将新邀请发给接替的成员。');
+      } else if (action === 'withdraw') {
+        setNotice('已撤回「' + member.name + '」的名额。');
+      } else {
+        setNotice(
+          member.hasJoined
+            ? '已补发给「' + member.name + '」。换设备时请填写原称呼，到岗和回执记录会保留。'
+            : '已补发这份邀请，原链接已失效。',
+        );
+      }
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -203,6 +203,9 @@ function StationInvitations({
                   ? member.inviteVersion !== invite.inviteVersion
                   : member.inviteExpiresAt !== invite.expiresAt);
               const unclaimed = member.hasJoined === false && member.arrivedAt === null;
+              const action = unclaimed ? 'withdraw' : 'replace';
+              const canManage = unclaimed || member.hasJoined === true;
+              const confirming = confirmation?.memberId === member.id && confirmation.action === action;
               const expired = isExpired(member);
               return (
                 <li key={member.id} data-member-id={member.id}>
@@ -229,37 +232,44 @@ function StationInvitations({
                     <button
                       className="secondary"
                       disabled={blocked || pending !== null}
-                      onClick={() => renew(member.id)}
+                      onClick={() => updateMember(member, 'renew')}
                     >
-                      {pending === member.id ? '正在补发…' : '补发加入链接'}
+                      {pending === 'renew/' + member.id ? '正在补发…' : '补发加入链接'}
                     </button>
-                    {unclaimed && confirmWithdrawal !== member.id && (
+                    {canManage && !confirming && (
                       <button
                         className="text-button"
                         disabled={blocked || pending !== null}
-                        onClick={() => setConfirmWithdrawal(member.id)}
+                        onClick={() => setConfirmation({ memberId: member.id, action })}
                       >
-                        撤回名额
+                        {unclaimed ? '撤回名额' : '更换成员'}
                       </button>
                     )}
                   </div>
-                  {unclaimed && confirmWithdrawal === member.id && (
+                  {canManage && confirming && (
                     <div>
-                      <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
+                      {unclaimed ? (
+                        <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
+                      ) : (
+                        <p>
+                          更换后，「{member.name}」会立即退出岗位，原到岗和回执记录保留。
+                          新成员使用新链接加入并确认到岗，岗位应到人数不变。
+                        </p>
+                      )}
                       <div className="button-row">
                         <button
                           className="secondary"
                           disabled={blocked || pending !== null}
-                          onClick={() => withdraw(member)}
+                          onClick={() => updateMember(member, action)}
                         >
-                          {pending === 'withdraw' ? '正在撤回…' : '确认撤回'}
+                          {unclaimed ? '确认撤回' : '确认更换成员'}
                         </button>
                         <button
                           className="text-button"
                           disabled={pending !== null}
-                          onClick={() => setConfirmWithdrawal(null)}
+                          onClick={() => setConfirmation(null)}
                         >
-                          保留名额
+                          {unclaimed ? '保留名额' : '取消更换'}
                         </button>
                       </div>
                     </div>
@@ -345,7 +355,8 @@ export function Stations({
           <summary>人数调整与邀请说明</summary>
           <p>一人一份邀请，每次可新增 1–{MAX_STAFF_INVITATIONS} 人。链接仅限使用一次。</p>
           <p>需要减少人数时，在待加入人员的名额上选择「撤回名额」。</p>
-          <p>补发给同一人会替换旧链接。对方在新设备加入后，旧设备将退出。</p>
+          <p>本人换设备时，补发加入链接。本人用原称呼加入后，旧设备退出，到岗和回执记录保留。</p>
+          <p>由另一人接班时，选择「更换成员」，将新邀请发给接班人，由接班人确认到岗。</p>
         </details>
         {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
         {snapshot.stations.map((station) => (

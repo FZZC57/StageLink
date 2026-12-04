@@ -55,7 +55,14 @@ export const taskSchema = z.object({
   acknowledgedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
   memberReceipts: z
-    .array(z.object({ memberId: id, acknowledgedAt: timestamp.nullable() }))
+    .array(
+      z.object({
+        memberId: id,
+        acknowledgedAt: timestamp.nullable(),
+        memberName: z.string().optional(),
+        replaced: z.literal(true).optional(),
+      }),
+    )
     .nullable()
     .optional(),
 });

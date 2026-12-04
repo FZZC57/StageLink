@@ -21,6 +21,29 @@ function invitation(db: Store, stationId: string, memberId: string, name: string
   return { memberId, name, token, expiresAt, inviteVersion };
 }
 
+function inviteNewMembers(db: Store, stationId: string, count: number, now: number, expiresAt: number) {
+  const members = db.all<{ name: string }>(
+    'SELECT name FROM station_members WHERE station_id=? AND replaced_at IS NULL',
+    stationId,
+  );
+  const names = new Set(members.map((member) => member.name));
+  let nextNumber = members.length + 1;
+  return Array.from({ length: count }, () => {
+    const memberId = randomUUID();
+    while (names.has('待加入人员 ' + nextNumber)) nextNumber++;
+    const name = '待加入人员 ' + nextNumber;
+    nextNumber++;
+    db.run(
+      'INSERT INTO station_members(id,station_id,name,invited_at,arrived_at) VALUES(?,?,?,?,NULL)',
+      memberId,
+      stationId,
+      name,
+      now,
+    );
+    return invitation(db, stationId, memberId, name, expiresAt);
+  });
+}
+
 export function createInvitations(
   db: Store,
   activityId: string,
@@ -33,26 +56,7 @@ export function createInvitations(
     const station = requireStation(db, activityId, stationId);
     if (!Number.isInteger(count) || count < 1 || count > MAX_STAFF_INVITATIONS)
       throw new DomainError('INVALID_INPUT', '每次可创建 1–' + MAX_STAFF_INVITATIONS + ' 份人员邀请');
-    const members = db.all<{ name: string }>(
-      'SELECT name FROM station_members WHERE station_id=?',
-      stationId,
-    );
-    const names = new Set(members.map((member) => member.name));
-    let nextNumber = members.length + 1;
-    const invitations = Array.from({ length: count }, () => {
-      const memberId = randomUUID();
-      while (names.has('待加入人员 ' + nextNumber)) nextNumber++;
-      const name = '待加入人员 ' + nextNumber;
-      nextNumber++;
-      db.run(
-        'INSERT INTO station_members(id,station_id,name,invited_at,arrived_at) VALUES(?,?,?,?,NULL)',
-        memberId,
-        stationId,
-        name,
-        now,
-      );
-      return invitation(db, stationId, memberId, name, expiresAt);
-    });
+    const invitations = inviteNewMembers(db, stationId, count, now, expiresAt);
     const event = recordEvent(
       db,
       activityId,
@@ -76,7 +80,7 @@ export function renewInvitation(
   return db.write(() => {
     const station = requireStation(db, activityId, stationId);
     const member = db.one<{ name: string }>(
-      'SELECT name FROM station_members WHERE id=? AND station_id=?',
+      'SELECT name FROM station_members WHERE id=? AND station_id=? AND replaced_at IS NULL',
       memberId,
       stationId,
     );
@@ -104,7 +108,7 @@ export function withdrawInvitation(
   return db.write(() => {
     const station = requireStation(db, activityId, stationId);
     const member = db.one<{ name: string; has_joined: number; arrived_at: number | null }>(
-      'SELECT name,has_joined,arrived_at FROM station_members WHERE id=? AND station_id=?',
+      'SELECT name,has_joined,arrived_at FROM station_members WHERE id=? AND station_id=? AND replaced_at IS NULL',
       memberId,
       stationId,
     );
@@ -122,5 +126,43 @@ export function withdrawInvitation(
       now,
     );
     return { events: [event] };
+  });
+}
+
+export function replaceMember(
+  db: Store,
+  activityId: string,
+  stationId: string,
+  memberId: string,
+  now: number,
+  expiresAt: number,
+) {
+  return db.write(() => {
+    const station = requireStation(db, activityId, stationId);
+    const member = db.one<{ name: string; has_joined: number; replaced_at: number | null }>(
+      'SELECT name,has_joined,replaced_at FROM station_members WHERE id=? AND station_id=?',
+      memberId,
+      stationId,
+    );
+    if (!member) throw forbidden();
+    if (member.replaced_at !== null)
+      throw new DomainError('MEMBER_REPLACED', '此成员已被更换，请查看当前名册。', 409);
+    if (!member.has_joined)
+      throw new DomainError('MEMBER_NOT_JOINED', '此名额尚未加入，可直接使用或补发邀请。', 409);
+
+    // 保留原成员用于查询历史到岗与回执；接替者使用独立的成员身份。
+    db.run('UPDATE station_members SET replaced_at=? WHERE id=?', now, memberId);
+    db.run('DELETE FROM invites WHERE member_id=?', memberId);
+    db.run('DELETE FROM sessions WHERE member_id=?', memberId);
+    const [next] = inviteNewMembers(db, stationId, 1, now, expiresAt);
+    const event = recordEvent(
+      db,
+      activityId,
+      stationId,
+      'staff.replaced',
+      station.name + ' 更换成员「' + member.name + '」，已为接替者生成邀请',
+      now,
+    );
+    return { invitation: next, events: [event] };
   });
 }

@@ -4,6 +4,13 @@ data/
 .env
 .env.*
 !.env.example
+.railway/
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.crt
 *.sqlite*
 *.db*
 test-results/
@@ -11,3 +18,7 @@ playwright-report/
 coverage/
 *.log
 .npm-cache/
+/docs/requirements.md
+/docs/specification/main.tex
+/output/StageLink-Overleaf.zip
+/output/pdf/StageLink-Requirements.pdf

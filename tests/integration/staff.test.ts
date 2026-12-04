@@ -239,6 +239,11 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
       {},
       service.owner,
     );
+    const wrongName = await service.http('/api/join', { token: token(renewed), name: '虚构另一人' }, b);
+    expect(wrongName.status).toBe(409);
+    expect(await wrongName.json()).toMatchObject({ code: 'MEMBER_NAME_MISMATCH' });
+    expect((await restoredWorker.snapshot()).attendance).toEqual(bothArrived.attendance);
+    expect((await service.json<Session>('/api/session', undefined, b)).actorId).toBe(sessionB.actorId);
     const replacement = await join(renewed, '虚构小林');
     expect((await service.http('/api/session', undefined, a)).status).toBe(401);
     expect((await service.http('/api/session', undefined, b)).status).toBe(200);
@@ -250,6 +255,81 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     expect(afterRenewal.staff.find((member) => member.id === sessionA.actorId)?.arrivedAt).toBe(
       bothArrived.staff.find((member) => member.id === sessionA.actorId)?.arrivedAt,
     );
+  });
+
+  it('换人只替换一个在册名额，保留接班前的个人回执，重复操作不会增员', async () => {
+    const { activity, station, path, owner } = await room();
+    const { invitations } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations',
+      { count: 2 },
+      service.owner,
+    );
+    const [first, colleague] = invitations;
+    const replace = (memberId: string, cookie: string) =>
+      service.http(path + '/invitations/' + memberId + '/replace', {}, cookie);
+    expect((await replace(first.memberId, service.owner)).status).toBe(409);
+    const firstCookie = await join(first, '虚构小林');
+    const worker = await open(activity.id, firstCookie);
+    const colleagueCookie = await join(colleague, '虚构小陈');
+    expect((await replace(first.memberId, colleagueCookie)).status).toBe(403);
+    expect((await worker.submit(worker.message('arrive', {}))).ok).toBe(true);
+    const publish = (text: string) =>
+      owner.submit(owner.message('publish', { stationId: station.id, text }));
+    const { commandId } = await publish('虚构交班前核对名册');
+    const acknowledgedAt = service.now();
+    expect((await worker.submit(worker.message('ack', { commandId }))).ok).toBe(true);
+    const beforeShift = await publish('虚构交班前清点物料');
+    const renewPath = path + '/invitations/' + first.memberId + '/renew';
+    const oldInvite = await service.json<Invitation>(renewPath, {}, service.owner);
+    const closed = new Promise<number>((resolve) => worker.socket.once('close', resolve));
+    service.at(acknowledgedAt + 2000);
+    const responses = await Promise.all([
+      replace(first.memberId, service.owner),
+      replace(first.memberId, service.owner),
+    ]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(await responses.find((response) => !response.ok)!.json()).toMatchObject({
+      code: 'MEMBER_REPLACED',
+    });
+    const invite: Invitation = await responses.find((response) => response.ok)!.json();
+    expect(invite.memberId).not.toBe(first.memberId);
+    expect(await closed).toBe(1008);
+    expect((await service.http('/api/session', undefined, firstCookie)).status).toBe(401);
+    expect((await service.http('/api/session', undefined, colleagueCookie)).status).toBe(200);
+    expect((await service.http('/api/join', { token: token(oldInvite) })).status).toBe(403);
+    expect((await service.http(renewPath, {}, service.owner)).ok).toBe(false);
+
+    const view = await owner.snapshot();
+    expect(view.attendance).toEqual([{ stationId: station.id, invitedCount: 2, arrivedCount: 0 }]);
+    expect(view.staff.map((member) => member.id).sort()).toEqual(
+      [colleague.memberId, invite.memberId].sort(),
+    );
+    const originalReceipt = { memberId: first.memberId, memberName: '虚构小林', replaced: true };
+    expect(view.tasks.find((task) => task.id === commandId)?.memberReceipts).toContainEqual({
+      ...originalReceipt, acknowledgedAt,
+    });
+    expect(view.tasks.find((task) => task.id === beforeShift.commandId)?.memberReceipts).toContainEqual({
+      ...originalReceipt, acknowledgedAt: null,
+    });
+    const next = await open(activity.id, await join(invite, '虚构小周'));
+    const nextView = await next.snapshot();
+    expect(nextView.staff.find((member) => member.id === invite.memberId)?.arrivedAt).toBeNull();
+    expect(nextView.tasks.every((task) => task.memberReceipts?.length === 0)).toBe(true);
+    const afterShift = await publish('虚构接班后清点物料');
+    expect((await next.submit(next.message('ack', { commandId: afterShift.commandId }))).ok).toBe(true);
+    expect((await next.submit(next.message('arrive', {}))).ok).toBe(true);
+    await service.restart();
+    const restored = await (await open(activity.id, service.owner)).snapshot();
+    expect(restored.attendance).toEqual([{ stationId: station.id, invitedCount: 2, arrivedCount: 1 }]);
+    const latestReceipts = restored.tasks.find((task) => task.id === afterShift.commandId)?.memberReceipts;
+    expect(latestReceipts).toHaveLength(2);
+    expect(latestReceipts).toEqual(expect.arrayContaining([
+      { memberId: invite.memberId, acknowledgedAt: service.now() },
+      { memberId: colleague.memberId, acknowledgedAt: null },
+    ]));
+    expect(restored.tasks.find((task) => task.id === commandId)?.memberReceipts).toContainEqual({
+      ...originalReceipt, acknowledgedAt,
+    });
   });
 
   it('仅负责人能撤回，扫码加入与撤回同时发生时只保留先完成的结果', async () => {
@@ -308,6 +388,14 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
       [path + '/invitations', { count: 1 }, cookie, service.origin],
       [path + '/invitations', { count: 1 }, service.owner, 'https://unrelated.example'],
       [path + '/invitations/' + invitation.memberId + '/renew', {}, otherCookie, service.origin],
+      [
+        path + '/invitations/' + invitation.memberId + '/replace',
+        {}, service.owner, 'https://unrelated.example',
+      ],
+      [
+        `/api/activities/${otherActivity.id}/stations/${station.id}/invitations/${invitation.memberId}/replace`,
+        {}, service.owner, service.origin,
+      ],
       [
         '/api/activities/' +
           activity.id +

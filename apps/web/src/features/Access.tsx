@@ -84,7 +84,7 @@ export function Access({
           </h1>
           <p>
             {hasStationSession
-              ? '这个浏览器已登录岗位，可以直接回去查看指令和回执。'
+              ? '这个浏览器已登录岗位。返回后将保留本人的到岗和回执记录。'
               : joining
                 ? invalidInvite
                   ? '已加入的成员可以用原浏览器打开岗位工作台。换设备或首次加入时，请负责人补发本人原名额的邀请。'
@@ -119,7 +119,7 @@ export function Access({
             error
             message={
               joining
-                ? '当前岗位会话已失效，请向负责人索取本人的新邀请链接。'
+                ? '当前岗位会话已失效。如需继续值岗，请联系负责人确认名额。'
                 : '当前负责人会话已失效，请重新登录。'
             }
           />
@@ -185,9 +185,21 @@ export function Access({
               <div className="access-field-group">
                 <div className="access-field">
                   <label htmlFor="access-name">姓名或称呼</label>
-                  <input id="access-name" name="name" required autoComplete="name" maxLength={80} />
+                  <input
+                    id="access-name"
+                    name="name"
+                    required
+                    autoComplete="name"
+                    maxLength={80}
+                    aria-describedby="access-name-hint"
+                  />
                 </div>
               </div>
+            )}
+            {joining && (
+              <p className="access-hints" id="access-name-hint">
+                本人换设备时，请填写首次加入时的称呼。接班人员请使用负责人为你生成的新邀请。
+              </p>
             )}
             <button className="primary wide" disabled={pending}>
               {pending

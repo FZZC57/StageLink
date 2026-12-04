@@ -14,6 +14,7 @@
 | POST /api/activities/:id/stations | 活动负责人，`{name,description}` | 201 岗位，保留兼容准备字段，新岗位默认 NOT_READY |
 | POST /api/activities/:id/stations/:sid/invitations | 活动负责人，`{count}`，整数 1–100 | 200 `{invitations:[{memberId,name,url,expiresAt,inviteVersion}]}`，每份新增一个人员名额 |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/renew | 活动负责人，`{}`；成员须属于该活动、岗位 | 200 `{memberId,name,url,expiresAt,inviteVersion}`，为同一成员补发邀请，应到人数保持不变 |
+| POST /api/activities/:id/stations/:sid/invitations/:memberId/replace | 活动负责人，`{}`，更换该岗位已加入且仍在册的成员 | 200 `{memberId,name,url,expiresAt,inviteVersion}`，返回新成员的 ID 和一次性邀请。原成员会话与邀请立即失效。重复更换同一原成员不会额外增加名额。 |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/withdraw | 活动负责人，`{}`，撤回指定岗位尚未加入的名额 | 204，对应邀请立即失效，应到人数减少。重复撤回返回 204。成员已经加入时返回 409 MEMBER_JOINED |
 | POST /api/activities/:id/stations/:sid/invite | 旧单人入口，活动负责人 | 200 一份人员邀请，含 `{url,expiresAt}`；每次新增一人，不替换同岗其他人 |
 | POST /api/join | `{token,name?}`，token 来自一次性链接 fragment；name 去除首尾空白后为 1–80 字符的姓名或称呼 | 200 绑定具体成员、岗位与活动的会话及 Cookie；省略 name 兼容旧客户端 |
@@ -23,9 +24,9 @@
 
 负责人会话的 activityId 和 stationId 均为空；工作人员会话仍使用 `role:station`，但 `actorId` 为具体成员 ID，`stationId` 为所属岗位。工作人员无权创建活动或邀请他人，读取快照和记录时按岗位过滤，核实操作结果则按成员身份隔离。密码采用加盐 scrypt 派生；服务器只持久化会话及邀请令牌的摘要。每份完整邀请链接只交给一个人，同岗多位成员加入时不会互相注销会话。省略 name 时保留成员原有称呼，新建未加入成员使用「待加入人员 N」作为占位名称。
 
-批量邀请在一个事务里新增对应成员及一次性邀请，`count` 指该岗位新增的应到名额。补发在新邀请兑换成功时替换同一成员的旧会话，保留成员 ID、首次到岗时间和回执。
+批量邀请在一个事务里新增对应成员及一次性邀请，`count` 指该岗位新增的应到名额。已加入成员兑换补发邀请时，若提交的称呼与原称呼不同，返回 409 `MEMBER_NAME_MISMATCH`，邀请仍可重试。本人成功兑换后才替换旧会话，保留成员 ID、首次到岗时间和回执。
 
-邀请 token 原文只在生成或补发的响应中返回，不包含在快照里，也不能从持久化摘要还原。页面刷新后需要再次分发时，应补发原成员邀请，不应为同一人新增成员。
+邀请 token 原文只在新增、补发或换人成功的响应中返回。刷新页面后若需要再次分发，在当前成员的名额上补发即可。
 
 撤回与兑换各自在 SQLite 写事务里核对成员状态。同一名额同时收到两个请求时，先成功的操作决定结果。撤回成功只记录一次 `staff.invitation_withdrawn` 事件。人员快照的 `hasJoined` 表示成员曾经兑换过邀请，退出、掉线和补发都会保留这个标记。旧服务端省略该字段时，客户端隐藏撤回操作。
 

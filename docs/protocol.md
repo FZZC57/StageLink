@@ -53,6 +53,8 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 
 总控按自定义岗位展示 `arrivedCount / invitedCount`，展开后可查名单与指令回执。新增或撤回名额改变该岗应到人数。`online` 继续提供协议层的有效连接信息。
 
+负责人更换成员时，服务端提交 `staff.replaced` 事件。新快照的 `staff` 和到岗统计只包含当前在册成员。原成员在换班前指令中的回执仍携带原 `memberId` 和确认时间，另带 `memberName` 和 `replaced: true`。换班前尚未确认的记录保留在历史名单里，换班后的新指令发给接班人。
+
 困难上报和恢复分别产生 `command.issueReported` 与 `command.resumed` 事件。目标行在 BLOCKED 状态保留 `issueNote`。恢复执行时清空当前说明，原说明留在执行记录，首次确认时间保持不变。处于 BLOCKED 的岗位应先恢复，再提交完成回执。其他收件岗位独立处理各自的目标。
 
 ```json

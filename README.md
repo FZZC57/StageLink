@@ -47,7 +47,11 @@ macOS/Linux 同样在根目录运行 npm 命令。首次配置时用 `cp -n .env
 
 跨网络测试可把构建版部署到带持久卷的云服务。手机用浏览器扫描云端生成的岗位邀请，使用平台提供的 HTTPS 和麦克风权限即可对讲，电脑关机后服务仍可使用。[小组云端试测](docs/deployment.md#小组云端试测)
 
-人数有变时，在「岗位与邀请」可以追加人员，也可以在尚未加入的人员旁撤回名额。确认撤回后对应链接立即失效，总览的应到人数同步减少。成员关掉手机页面后，用原浏览器打开收藏的「岗位固定入口」即可继续，只要会话仍有效。换手机或换浏览器时，负责人可以补发该成员原来的邀请。
+在「岗位与邀请」中，按现场情况选择操作。
+
+- **本人返回或换设备**。原浏览器可以从「岗位固定入口」返回。换手机或浏览器时，在本人那一行点「补发加入链接」，用原称呼加入，首次到岗时间和个人回执会保留。
+- **另一人接班**。在原成员那一行点「更换成员」，确认后把新链接发给接班人。原成员立即退出，新人加入后需要自行确认到岗。应到人数保持不变，换班前已发指令的个人回执仍归原成员。
+- **实际增减人数**。需要增员时点「生成人员邀请」。尚未领取的多余名额可以撤回，撤回后对应链接立即失效，应到人数减少一人。
 
 发布后若提示「结果待核实」，恢复连接后使用「核实结果」或「用原请求重试」，不要重新填写再发一次。原请求无论核实或重试，都指向同一个 `commandId` 和各岗位的一条目标记录。岗位临时断网再恢复后，以同步得到的状态为准，已完成的回执保持完成。
 
@@ -74,10 +78,8 @@ macOS/Linux 同样在根目录运行 npm 命令。首次配置时用 `cp -n .env
 
 | 维护方向 | 源码入口 | 阅读与验证 |
 | --- | --- | --- |
-| A 网页与需求 | [React 界面](apps/web/src/App.tsx) | [需求验收](docs/requirements.md)、[演示与测试](docs/test-plan.md) |
+| A 网页与交互 | [React 界面](apps/web/src/App.tsx) | [演示与测试](docs/test-plan.md) |
 | B 业务与数据 | [业务事务](apps/server/src/domain/commands.ts) | [数据与状态机](docs/design.md)、[HTTP API](docs/api.md) |
 | C 实时通信与交付 | [服务端连接](apps/server/src/realtime/hub.ts)、[浏览器连接](apps/web/src/realtime/connection.ts) | [协议与课程知识](docs/protocol.md)、[部署与恢复](docs/deployment.md) |
 
 [测试实录](docs/test-report.md)记录已实测的环境和范围。[交接手册](docs/handoff.md)列出三位组员各自可演示的代码路径和后续验收条件，[路线图](docs/roadmap.md)区分基础版本和现场试用阶段。
-
-2026 年 12 月 2 日的英文需求规格保留了 v0.1 的初始范围，可[阅读 PDF](output/pdf/StageLink-Requirements.pdf) 或将 [Overleaf 源码包](output/StageLink-Overleaf.zip)导入 Overleaf 并用 XeLaTeX 编译。[可编辑源码](docs/specification/main.tex)随仓库维护。当前版本的注册、多岗位发令和困难回报以[功能验收范围](docs/requirements.md)为准。

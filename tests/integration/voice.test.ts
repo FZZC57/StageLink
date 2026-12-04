@@ -113,7 +113,7 @@ describe('虚构活动的岗位语音对讲', () => {
     expect(guide.audio).toEqual([]);
   });
 
-  it('已退出的成员不能继续收听同岗音频', async () => {
+  it.each(['退出', '被更换'])('成员%s后不能继续收听同岗音频', async (reason) => {
     const activity = await service.activity('虚构会话退出', '测试');
     const station = await service.station(activity.id, '虚构服务台');
     const workerCookie = await station.join();
@@ -124,7 +124,13 @@ describe('虚构活动的岗位语音对讲', () => {
     const before = Buffer.alloc(1280, 0x11);
     owner.socket.send(before);
     await expect.poll(() => listener.audio).toEqual([before]);
-    expect((await service.http('/api/logout?role=station', {}, workerCookie)).ok).toBe(true);
+    if (reason === '退出') {
+      expect((await service.http('/api/logout?role=station', {}, workerCookie)).ok).toBe(true);
+    } else {
+      const { actorId } = await service.json<{ actorId: string }>('/api/session', undefined, workerCookie);
+      const invitations = '/api/activities/' + activity.id + '/stations/' + station.id + '/invitations';
+      expect((await service.http(invitations + '/' + actorId + '/replace', {}, service.owner)).ok).toBe(true);
+    }
     owner.socket.send(Buffer.alloc(1280, 0x22));
     await expect.poll(() => listener.socket.readyState).toBe(WebSocket.CLOSED);
     expect(listener.audio).toEqual([before]);

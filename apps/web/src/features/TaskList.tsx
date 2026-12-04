@@ -79,8 +79,13 @@ function ReceiptActions({ task, operator }: { task: Task; operator: Operator }) 
 function MemberReceipts({ task, members }: { task: Task; members: Map<string, StaffMember> }) {
   if (!task.memberReceipts) return <p className="muted">此历史指令未记录个人回执。</p>;
   if (!task.memberReceipts.length) return <p className="muted">这条指令没有应回执成员。</p>;
-  const pending = task.memberReceipts.filter((receipt) => receipt.acknowledgedAt === null);
+  const pending = task.memberReceipts.filter(
+    (receipt) => receipt.acknowledgedAt === null && !receipt.replaced,
+  );
   const confirmed = task.memberReceipts.filter((receipt) => receipt.acknowledgedAt !== null);
+  const replacedPending = task.memberReceipts.filter(
+    (receipt) => receipt.acknowledgedAt === null && receipt.replaced,
+  );
   return (
     <div className="member-receipts">
       <div>
@@ -103,15 +108,28 @@ function MemberReceipts({ task, members }: { task: Task; members: Map<string, St
         <strong>已回执 {confirmed.length} 人</strong>
         {confirmed.length > 0 && (
           <ul aria-label="已回执人员">
-            {confirmed.map(({ memberId, acknowledgedAt }) => (
+            {confirmed.map(({ memberId, memberName, replaced, acknowledgedAt }) => (
               <li key={memberId} data-member-id={memberId}>
-                {members.get(memberId)?.name || '岗位成员'}
+                {memberName || members.get(memberId)?.name || '岗位成员'}
+                {replaced && <span className="receipt-note"> · 已换下</span>}
                 <span className="receipt-note"> · {dateTime(acknowledgedAt)}</span>
               </li>
             ))}
           </ul>
         )}
       </div>
+      {replacedPending.length > 0 && (
+        <div>
+          <strong>换下前未回执 {replacedPending.length} 人</strong>
+          <ul aria-label="换下前未回执人员">
+            {replacedPending.map(({ memberId, memberName }) => (
+              <li key={memberId} data-member-id={memberId}>
+                {memberName || '原岗位成员'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

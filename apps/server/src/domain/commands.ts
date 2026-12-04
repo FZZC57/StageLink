@@ -67,7 +67,7 @@ function publish(
     );
     db.run(
       `INSERT INTO command_member_receipts(command_id,station_id,member_id)
-       SELECT ?,station_id,id FROM station_members WHERE station_id=?`,
+       SELECT ?,station_id,id FROM station_members WHERE station_id=? AND replaced_at IS NULL`,
       id,
       station.id,
     );

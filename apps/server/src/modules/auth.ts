@@ -106,10 +106,17 @@ export function join(
   previous: string[] = [],
 ) {
   return db.write(() => {
-    const invite = db.one<{ stationId: string; memberId: string; activityId: string; name: string }>(
-      `SELECT i.station_id AS stationId,i.member_id AS memberId,s.activity_id AS activityId,m.name
+    const invite = db.one<{
+      stationId: string;
+      memberId: string;
+      activityId: string;
+      name: string;
+      hasJoined: number;
+    }>(
+      `SELECT i.station_id AS stationId,i.member_id AS memberId,s.activity_id AS activityId,
+              m.name,m.has_joined AS hasJoined
        FROM invites i JOIN station_members m ON m.id=i.member_id AND m.station_id=i.station_id
-       JOIN stations s ON s.id=i.station_id WHERE i.token_hash=? AND i.expires_at>?`,
+       JOIN stations s ON s.id=i.station_id WHERE i.token_hash=? AND i.expires_at>? AND m.replaced_at IS NULL`,
       digest(invitation),
       now,
     );
@@ -117,6 +124,12 @@ export function join(
       throw new DomainError('INVALID_INVITE', '链接已失效或已使用，请向负责人获取新链接', 403);
     const memberName = name?.trim() || invite.name;
     if (memberName.length > 80) throw new DomainError('INVALID_INPUT', '姓名不能超过 80 个字符');
+    if (invite.hasJoined && memberName !== invite.name)
+      throw new DomainError(
+        'MEMBER_NAME_MISMATCH',
+        '此链接用于原成员恢复岗位，请填写首次加入时的称呼。接替岗位请向负责人索取换人邀请。',
+        409,
+      );
     const secret = token();
     db.run('DELETE FROM invites WHERE member_id=?', invite.memberId);
     revokeSessions(db, previous);

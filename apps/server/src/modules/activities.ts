@@ -189,8 +189,12 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        t.status AS state,t.issue_note AS issueNote,c.created_at AS createdAt,
        t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
        CASE WHEN t.tracks_members=1 THEN (
-         SELECT json_group_array(json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at))
-         FROM command_member_receipts r WHERE r.command_id=c.id AND r.station_id=t.station_id
+         SELECT json_group_array(CASE WHEN m.replaced_at IS NULL
+           THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at)
+           ELSE json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,
+                            'memberName',m.name,'replaced',json('true')) END)
+         FROM command_member_receipts r JOIN station_members m ON m.id=r.member_id
+         WHERE r.command_id=c.id AND r.station_id=t.station_id
            AND (? IS NULL OR r.member_id=?)
        ) END AS memberReceipts
        FROM commands c JOIN command_targets t ON c.id=t.command_id
@@ -214,7 +218,7 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        i.public_version AS inviteVersion
        FROM station_members m JOIN stations s ON s.id=m.station_id
        LEFT JOIN invites i ON i.member_id=m.id
-       WHERE s.activity_id=? AND (? IS NULL OR m.station_id=?)
+       WHERE s.activity_id=? AND m.replaced_at IS NULL AND (? IS NULL OR m.station_id=?)
        ORDER BY m.invited_at,m.rowid`,
         activityId,
         session.stationId,
