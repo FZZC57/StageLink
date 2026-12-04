@@ -98,12 +98,14 @@ export function Room({
             >
               岗位对讲
             </button>
-            <button
-              aria-current={view === 'records' ? 'page' : undefined}
-              onClick={() => setView('records')}
-            >
-              执行记录
-            </button>
+            {manager && (
+              <button
+                aria-current={view === 'records' ? 'page' : undefined}
+                onClick={() => setView('records')}
+              >
+                执行记录
+              </button>
+            )}
           </nav>
           {toolbarFeedback && <FormFeedback message={state.feedback} />}
         </div>
@@ -164,8 +166,8 @@ export function Room({
         state.phase !== 'live' && (
           <p className="empty">活动连接恢复后，可以重新加入对讲频道。</p>
         )
-      ) : view === 'records' ? (
-        <Records snapshot={snapshot} role={session.role} />
+      ) : manager && view === 'records' ? (
+        <Records snapshot={snapshot} />
       ) : view === 'stations' && manager ? (
         <Stations snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
       ) : manager ? (

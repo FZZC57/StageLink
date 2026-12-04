@@ -120,4 +120,18 @@ export const migrations = [
   );
   CREATE INDEX receipts_by_member ON command_member_receipts(station_id,member_id);`,
   `ALTER TABLE station_members ADD COLUMN replaced_at INTEGER;`,
+  `PRAGMA defer_foreign_keys = ON;
+  -- 原唯一约束覆盖全部岗位。保留行编号及所有外键引用，改为仅在用岗位名称唯一。
+  CREATE TEMP TABLE saved_stations AS SELECT rowid AS original_rowid,* FROM stations;
+  DROP TABLE stations;
+  CREATE TABLE stations (
+    id TEXT PRIMARY KEY, activity_id TEXT NOT NULL REFERENCES activities,
+    name TEXT NOT NULL, description TEXT NOT NULL, readiness TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '', removed_at INTEGER, UNIQUE(activity_id, id)
+  );
+  INSERT INTO stations(rowid,id,activity_id,name,description,readiness,note)
+    SELECT original_rowid,id,activity_id,name,description,readiness,note FROM saved_stations;
+  DROP TABLE saved_stations;
+  CREATE UNIQUE INDEX active_station_names ON stations(activity_id,name) WHERE removed_at IS NULL;
+  ALTER TABLE sessions ADD COLUMN join_invite_hash TEXT;`,
 ];

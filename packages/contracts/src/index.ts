@@ -29,9 +29,17 @@ export const registerSchema = z
 export const loginSchema = z
   .object({ username: z.string().trim().min(1).max(100), password: z.string().min(1).max(256) })
   .strict();
-export const joinSchema = z
-  .object({ token: z.string().min(1).max(256), name: name.optional() })
-  .strict();
+export const invitationTokenSchema = z.object({ token: z.string().min(1).max(256) }).strict();
+export const joinSchema = invitationTokenSchema.extend({
+  name: name.optional(),
+  expectedActorId: id.nullable().optional(),
+});
+export type InvitationPreview = {
+  current: { actorId: string; memberName: string; stationName: string } | null;
+  invitation:
+    | { state: 'available'; activityName: string; stationName: string }
+    | { state: 'current' | 'unavailable' };
+};
 export const MAX_STAFF_INVITATIONS = 100;
 export const staffInvitationInputSchema = z
   .object({ count: z.number().int().min(1).max(MAX_STAFF_INVITATIONS) })
@@ -160,6 +168,7 @@ export const businessEventSchema = z.object({
 export const snapshotSchema = z.object({
   activity: activitySchema,
   stations: z.array(stationSchema),
+  archivedStations: z.array(stationSchema.pick({ id: true, name: true })).optional(),
   tasks: z.array(taskSchema),
   events: z.array(businessEventSchema),
   throughSeq: timestamp,

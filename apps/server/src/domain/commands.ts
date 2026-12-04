@@ -33,7 +33,8 @@ export function expirePending(db: Store, now: number, activityId?: string) {
   return db.write(() => {
     const due = db.all<{ id: string; activityId: string; stationId: string }>(
       `SELECT c.id,c.activity_id AS activityId,t.station_id AS stationId FROM command_targets t
-       JOIN commands c ON c.id=t.command_id WHERE t.status='PENDING' AND c.ack_deadline<=?
+       JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
+       WHERE s.removed_at IS NULL AND t.status='PENDING' AND c.ack_deadline<=?
        AND (? IS NULL OR c.activity_id=?)`,
       now,
       activityId ?? null,

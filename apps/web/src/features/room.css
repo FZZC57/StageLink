@@ -376,9 +376,29 @@
 .invite-head {
   align-items: baseline;
 }
-.invite-head > .count {
+.station-management {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px 12px;
+}
+.station-management .count {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+}
+.remove-station {
+  color: #a43823;
+  white-space: nowrap;
+}
+.station-removal-confirm {
+  margin-block: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.station-removal-confirm .button-row {
+  margin-top: 8px;
 }
 .invitation-count {
   display: flex;

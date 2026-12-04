@@ -322,6 +322,12 @@ test('负责人邀请人员，手机端到岗、确认任务、刷新后报告�
     await worker.getByLabel('姓名或称呼').fill('虚构小林');
     await worker.getByRole('button', { name: '加入岗位' }).click();
     await expect(worker.getByRole('heading', { name: '签到', exact: true })).toBeVisible();
+    await worker.goto(service.origin + '/station?view=records');
+    const workerTabs = worker.getByRole('navigation', { name: '活动视图' });
+    await expect(workerTabs.getByRole('button', { name: '岗位任务' })).toHaveAttribute('aria-current', 'page');
+    await expect(workerTabs.getByRole('button', { name: '岗位对讲' })).toBeVisible();
+    await expect(workerTabs.getByRole('button')).toHaveCount(2);
+    await expect(worker.getByRole('heading', { name: '执行记录' })).toHaveCount(0);
     await worker.getByRole('button', { name: '已准备，确认到岗' }).click();
     await expect(worker.locator('.personal-attendance')).toContainText('已到岗');
     await manager.getByRole('button', { name: '现场总览' }).click();

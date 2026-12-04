@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { registerSchema, REGISTRATION_CODE_REQUIRED, type Session } from '@stagelink/contracts';
+import { registerSchema, REGISTRATION_CODE_REQUIRED, type InvitationPreview, type Session } from '@stagelink/contracts';
 import type { Store } from '../persistence/store.js';
 import { DomainError, unauthorized } from '../domain/errors.js';
 import { recordEvent } from './activities.js';
@@ -97,6 +97,46 @@ export async function login(
   return db.write(() => issueManagerSession(db, user.id, now + ttl, previous));
 }
 
+function availableInvitation(db: Store, tokenHash: string, now: number) {
+  return db.one<{
+    stationId: string; stationName: string; activityId: string; activityName: string;
+    memberId: string; name: string; hasJoined: number;
+  }>(
+    `SELECT s.id AS stationId,s.name AS stationName,a.id AS activityId,a.name AS activityName,
+            m.id AS memberId,m.name,m.has_joined AS hasJoined
+     FROM invites i JOIN station_members m ON m.id=i.member_id AND m.station_id=i.station_id
+     JOIN stations s ON s.id=i.station_id JOIN activities a ON a.id=s.activity_id
+     WHERE i.token_hash=? AND i.expires_at>? AND m.replaced_at IS NULL AND s.removed_at IS NULL`,
+    tokenHash, now,
+  );
+}
+
+export function previewInvitation(
+  db: Store, token: string, now: number, sessionHash: string | null,
+): InvitationPreview {
+  return db.read(() => {
+    const tokenHash = digest(token);
+    const identity = sessionHash && db.one<{
+      actorId: string; memberName: string; stationName: string; joinHash: string | null;
+    }>(
+      `SELECT m.id AS actorId,m.name AS memberName,s.name AS stationName,c.join_invite_hash AS joinHash
+       FROM sessions c JOIN station_members m ON m.id=c.member_id JOIN stations s ON s.id=m.station_id
+       WHERE c.token_hash=? AND c.expires_at>?`, sessionHash, now,
+    );
+    const current = identity
+      ? { actorId: identity.actorId, memberName: identity.memberName, stationName: identity.stationName }
+      : null;
+    if (identity && identity.joinHash === tokenHash) return { current, invitation: { state: 'current' } };
+    const invite = availableInvitation(db, tokenHash, now);
+    if (!invite) return { current, invitation: { state: 'unavailable' } };
+    if (invite.memberId === current?.actorId) return { current, invitation: { state: 'current' } };
+    return {
+      current,
+      invitation: { state: 'available', activityName: invite.activityName, stationName: invite.stationName },
+    };
+  });
+}
+
 export function join(
   db: Store,
   invitation: string,
@@ -106,20 +146,8 @@ export function join(
   previous: string[] = [],
 ) {
   return db.write(() => {
-    const invite = db.one<{
-      stationId: string;
-      memberId: string;
-      activityId: string;
-      name: string;
-      hasJoined: number;
-    }>(
-      `SELECT i.station_id AS stationId,i.member_id AS memberId,s.activity_id AS activityId,
-              m.name,m.has_joined AS hasJoined
-       FROM invites i JOIN station_members m ON m.id=i.member_id AND m.station_id=i.station_id
-       JOIN stations s ON s.id=i.station_id WHERE i.token_hash=? AND i.expires_at>? AND m.replaced_at IS NULL`,
-      digest(invitation),
-      now,
-    );
+    const tokenHash = digest(invitation);
+    const invite = availableInvitation(db, tokenHash, now);
     if (!invite)
       throw new DomainError('INVALID_INVITE', '链接已失效或已使用，请向负责人获取新链接', 403);
     const memberName = name?.trim() || invite.name;
@@ -141,11 +169,12 @@ export function join(
       invite.stationId,
     );
     db.run(
-      'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,NULL,?,?,?)',
+      'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at,join_invite_hash) VALUES(?,NULL,?,?,?,?)',
       digest(secret),
       invite.stationId,
       invite.memberId,
       now + ttl,
+      tokenHash,
     );
     const event = recordEvent(
       db,

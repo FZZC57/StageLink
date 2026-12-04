@@ -34,7 +34,7 @@ export function requireActivity(db: Store, session: Session, activityId: string)
 
 export function requireStation(db: Store, activityId: string, stationId: string) {
   const station = db.one<Station>(
-    'SELECT ' + stationColumns + ' FROM stations WHERE id=? AND activity_id=?',
+    'SELECT ' + stationColumns + ' FROM stations WHERE id=? AND activity_id=? AND removed_at IS NULL',
     stationId,
     activityId,
   );
@@ -115,7 +115,13 @@ export function createStation(
   requireManager(session);
   requireActivity(db, session, activityId);
   return db.write(() => {
-    if (db.one('SELECT id FROM stations WHERE activity_id=? AND name=?', activityId, name)) {
+    if (
+      db.one(
+        'SELECT id FROM stations WHERE activity_id=? AND name=? AND removed_at IS NULL',
+        activityId,
+        name,
+      )
+    ) {
       throw new DomainError('DUPLICATE_STATION', '本活动已存在同名岗位', 409);
     }
     const station: Station = {
@@ -127,7 +133,7 @@ export function createStation(
       note: '',
     };
     db.run(
-      'INSERT INTO stations VALUES(?,?,?,?,?,?)',
+      'INSERT INTO stations(id,activity_id,name,description,readiness,note) VALUES(?,?,?,?,?,?)',
       station.id,
       activityId,
       name,
@@ -144,6 +150,32 @@ export function createStation(
       now,
     );
     return { station, event };
+  });
+}
+
+export function removeStation(
+  db: Store,
+  owner: Session,
+  activityId: string,
+  stationId: string,
+  now: number,
+) {
+  requireManager(owner);
+  return db.write(() => {
+    requireActivity(db, owner, activityId);
+    const station = db.one<{ name: string; removed_at: number | null }>(
+      'SELECT name,removed_at FROM stations WHERE activity_id=? AND id=?',
+      activityId,
+      stationId,
+    );
+    if (!station) throw forbidden();
+    if (station.removed_at !== null) return [];
+    db.run('UPDATE stations SET removed_at=? WHERE id=?', now, stationId);
+    db.run('DELETE FROM invites WHERE station_id=?', stationId);
+    db.run('DELETE FROM sessions WHERE station_id=?', stationId);
+    return [
+      recordEvent(db, activityId, stationId, 'station.removed', '删除岗位「' + station.name + '」', now),
+    ];
   });
 }
 
@@ -178,7 +210,7 @@ export function snapshot(db: Store, activityId: string, session: Session, online
     const stations = db.all<Station>(
       'SELECT ' +
         stationColumns +
-        ' FROM stations WHERE activity_id=? AND (? IS NULL OR id=?) ORDER BY rowid',
+        ' FROM stations WHERE activity_id=? AND removed_at IS NULL AND (? IS NULL OR id=?) ORDER BY rowid',
       activityId,
       session.stationId,
       session.stationId,
@@ -189,15 +221,17 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        t.status AS state,t.issue_note AS issueNote,c.created_at AS createdAt,
        t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
        CASE WHEN t.tracks_members=1 THEN (
-         SELECT json_group_array(CASE WHEN m.replaced_at IS NULL
-           THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at)
-           ELSE json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,
-                            'memberName',m.name,'replaced',json('true')) END)
+         SELECT json_group_array(CASE WHEN m.replaced_at IS NOT NULL
+           THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,
+                            'memberName',m.name,'replaced',json('true'))
+           WHEN s.removed_at IS NOT NULL
+           THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,'memberName',m.name)
+           ELSE json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at) END)
          FROM command_member_receipts r JOIN station_members m ON m.id=r.member_id
          WHERE r.command_id=c.id AND r.station_id=t.station_id
            AND (? IS NULL OR r.member_id=?)
        ) END AS memberReceipts
-       FROM commands c JOIN command_targets t ON c.id=t.command_id
+       FROM commands c JOIN command_targets t ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
        WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC,t.station_id`,
       receiptOwner,
       receiptOwner,
@@ -218,7 +252,7 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        i.public_version AS inviteVersion
        FROM station_members m JOIN stations s ON s.id=m.station_id
        LEFT JOIN invites i ON i.member_id=m.id
-       WHERE s.activity_id=? AND m.replaced_at IS NULL AND (? IS NULL OR m.station_id=?)
+       WHERE s.activity_id=? AND s.removed_at IS NULL AND m.replaced_at IS NULL AND (? IS NULL OR m.station_id=?)
        ORDER BY m.invited_at,m.rowid`,
         activityId,
         session.stationId,
@@ -237,6 +271,12 @@ export function snapshot(db: Store, activityId: string, session: Session, online
     return {
       activity,
       stations,
+      ...(session.role === 'manager' && {
+        archivedStations: db.all<Pick<Station, 'id' | 'name'>>(
+          'SELECT id,name FROM stations WHERE activity_id=? AND removed_at IS NOT NULL ORDER BY removed_at,rowid',
+          activityId,
+        ),
+      }),
       tasks,
       events: listEvents(db, activityId, session),
       throughSeq,

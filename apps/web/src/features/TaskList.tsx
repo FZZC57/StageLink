@@ -92,11 +92,11 @@ function MemberReceipts({ task, members }: { task: Task; members: Map<string, St
         <strong>未回执 {pending.length} 人</strong>
         {pending.length > 0 && (
           <ul aria-label="未回执人员">
-            {pending.map(({ memberId }) => {
+            {pending.map(({ memberId, memberName }) => {
               const member = members.get(memberId);
               return (
                 <li key={memberId} data-member-id={memberId}>
-                  {member?.name || '待加入人员'}
+                  {memberName || member?.name || '待加入人员'}
                   {member?.hasJoined === false && <span className="receipt-note"> · 待加入</span>}
                 </li>
               );

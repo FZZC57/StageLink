@@ -78,7 +78,7 @@ export function InvitationLink({ invite, expired }: { invite: Invite; expired: b
             </p>
           </div>
         ) : (
-          <p>此邀请限一位成员加入</p>
+          <p>每个名额限一人使用，请让领取「{invite.name}」名额的成员用自己的设备打开。</p>
         )}
         {expired ? (
           <p className="feedback error" role="alert">
@@ -105,6 +105,9 @@ export function InvitationLink({ invite, expired }: { invite: Invite; expired: b
             </a>
           )}
         </div>
+        {!expired && (
+          <small>同一浏览器的标签页共用一个岗位身份。同时测试两位成员时，请使用两台设备或两个独立浏览器。</small>
+        )}
         {!localOnly && (
           <details className="invite-instructions">
             <summary>手机打不开链接？</summary>

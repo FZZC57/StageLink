@@ -74,6 +74,13 @@ export class Hub {
     for (const peer of this.peers) this.active(peer);
   }
 
+  closeStation(stationId: string) {
+    this.voice.closeStation(stationId);
+    for (const peer of this.peers) {
+      if (peer.session.stationId === stationId) peer.socket.close(1008, 'station removed');
+    }
+  }
+
   private refresh(peer: Peer) {
     if (!this.active(peer)) return;
     try {

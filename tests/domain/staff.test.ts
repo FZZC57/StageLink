@@ -116,17 +116,15 @@ describe('人员邀请、成员会话与旧库迁移', () => {
         fingerprint,
         JSON.stringify({ ok: true }),
       );
+    const extraColumns: Record<string, string> = {
+      command_targets: ", '' AS issue_note,0 AS tracks_members",
+      stations: ', NULL AS removed_at',
+    };
     const preserved = Object.fromEntries(
       ['users', 'activities', 'stations', 'commands', 'command_targets', 'events', 'requests'].map(
         (table) => [
           table,
-          old
-            .prepare(
-              (table === 'command_targets'
-                ? "SELECT *, '' AS issue_note,0 AS tracks_members FROM "
-                : 'SELECT * FROM ') + table,
-            )
-            .all(),
+          old.prepare('SELECT *' + (extraColumns[table] ?? '') + ' FROM ' + table).all(),
         ],
       ),
     );
@@ -499,7 +497,7 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     ).toThrow(/FOREIGN KEY/);
     expect(() =>
       db.run(
-        'INSERT INTO sessions VALUES(?,NULL,?,?,?)',
+        'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,NULL,?,?,?)',
         'forged-cookie',
         other.id,
         first.memberId,
@@ -509,7 +507,7 @@ describe('人员邀请、成员会话与旧库迁移', () => {
     join(db, first.token, 40, 1000);
     expect(() =>
       db.run(
-        'INSERT INTO sessions VALUES(?,NULL,?,?,?)',
+        'INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,NULL,?,?,?)',
         'duplicate-cookie',
         stationId,
         first.memberId,
@@ -517,7 +515,7 @@ describe('人员邀请、成员会话与旧库迁移', () => {
       ),
     ).toThrow(/UNIQUE/);
     expect(() =>
-      db.run('INSERT INTO sessions VALUES(?,NULL,?,NULL,?)', 'missing-member', stationId, 1000),
+      db.run('INSERT INTO sessions(token_hash,user_id,station_id,member_id,expires_at) VALUES(?,NULL,?,NULL,?)', 'missing-member', stationId, 1000),
     ).toThrow(/CHECK/);
   });
 

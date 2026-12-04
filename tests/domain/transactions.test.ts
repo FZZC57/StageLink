@@ -62,7 +62,7 @@ it('SQLite 拒绝同活动的重名岗位和跨活动的指令目标', () => {
   const two = createActivity(db, owner, { ...activityInput, name: '艺术节' }, 10);
   const first = createStation(db, owner, one.id, '引导', '', 20).station;
   const other = createStation(db, owner, two.id, '引导', '', 20).station;
-  expect(() => db.run("INSERT INTO stations VALUES('new',?,'引导','','NOT_READY','')", one.id)).toThrow(
+  expect(() => db.run("INSERT INTO stations(id,activity_id,name,description,readiness) VALUES('new',?,'引导','','NOT_READY')", one.id)).toThrow(
     /UNIQUE/,
   );
   const command = applyOperation(

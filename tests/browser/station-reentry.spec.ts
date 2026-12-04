@@ -111,15 +111,14 @@ test('关页后从固定入口或已用邀请返回本人的岗位', async ({ br
       if (new URL(request.url()).pathname === '/api/join') joinRequests++;
     });
     await reopened.goto(station.url);
-    await reopened.getByRole('link', { name: '返回我的岗位' }).click();
+    await reopened.getByRole('link', { name: '以「虚构签到员」返回签到岗' }).click();
     await expect(reopened.locator('.personal-attendance')).toContainText('虚构签到员');
     expect(joinRequests).toBe(0);
 
     const outsider = await otherBrowser.newPage();
     await outsider.goto(station.url);
-    await outsider.getByLabel('姓名或称呼').fill('虚构其他成员');
-    await outsider.getByRole('button', { name: '加入岗位' }).click();
     await expect(outsider.getByRole('alert')).toContainText('链接已失效或已使用');
+    await expect(outsider.getByText('虚构签到员', { exact: false })).toHaveCount(0);
     await expect(outsider.getByRole('button', { name: '加入岗位' })).toHaveCount(0);
     await expect(outsider.getByText(/补发本人原名额/)).toBeVisible();
     await outsider.goto(service.origin + '/join');
@@ -135,40 +134,66 @@ test('关页后从固定入口或已用邀请返回本人的岗位', async ({ br
   }
 });
 
-test('已有身份时，确认切换后才兑换新邀请', async ({ page }) => {
+test('同一浏览器连续打开同岗邀请，只有确认加入后才切换成员', async ({ page, context }) => {
   const service = await startService();
   try {
     const activity = await service.activity('虚构志愿者培训', '课程测试');
     const first = await service.station(activity.id, '签到岗');
-    const next = await service.station(activity.id, '引导岗');
+    const { invitations: [next] } = await service.json<{ invitations: { url: string }[] }>(
+      '/api/activities/' + activity.id + '/stations/' + first.id + '/invitations',
+      { count: 1 }, service.owner,
+    );
     await page.goto(first.url);
     await page.getByLabel('姓名或称呼').fill('虚构小林');
     await page.getByRole('button', { name: '加入岗位' }).click();
     await expect(page.locator('.personal-attendance')).toContainText('虚构小林');
 
-    await page.goto(first.url);
-    await page.getByRole('button', { name: '改用这份邀请' }).click();
-    await page.getByLabel('姓名或称呼').fill('虚构小林');
-    await page.getByRole('button', { name: '确认切换并加入' }).click();
-    await expect(page.getByRole('alert')).toContainText('链接已失效或已使用');
-    await expect(page.getByRole('button', { name: '确认切换并加入' })).toHaveCount(0);
-    await page.getByRole('link', { name: '返回我的岗位' }).click();
-    await expect(page.locator('.personal-attendance')).toContainText('虚构小林');
-
-    await page.goto(next.url);
-    await expect(page.getByLabel('姓名或称呼')).toHaveCount(0);
-    await page.getByRole('button', { name: '改用这份邀请' }).click();
-    await page.getByRole('link', { name: '返回我的岗位' }).click();
-    await expect(page.locator('.personal-attendance')).toContainText('虚构小林');
-
-    await page.goto(next.url);
-    await page.getByRole('button', { name: '改用这份邀请' }).click();
-    await page.getByLabel('姓名或称呼').fill('虚构小周');
-    await page.getByRole('button', { name: '确认切换并加入' }).click();
-    await expect(page).toHaveURL(service.origin + '/station');
+    const tab = await context.newPage();
+    await tab.goto(next.url);
+    await expect(tab.getByLabel('姓名或称呼')).toBeVisible();
+    await expect(tab.getByRole('button', { name: '确认切换并加入' })).toBeVisible();
+    await tab.getByRole('link', { name: '以「虚构小林」返回签到岗' }).click();
+    await expect(tab.locator('.personal-attendance')).toContainText('虚构小林');
+    await tab.goto(next.url);
+    await tab.getByLabel('姓名或称呼').fill('虚构小周');
+    await tab.getByRole('button', { name: '确认切换并加入' }).click();
+    await expect(tab).toHaveURL(service.origin + '/station');
+    await expect(tab.locator('.personal-attendance')).toContainText('虚构小周');
     await expect(page.locator('.personal-attendance')).toContainText('虚构小周');
+    await tab.goto(first.url);
+    await expect(tab.getByRole('alert')).toContainText('链接已失效或已使用');
+    await expect(tab.getByRole('link', { name: '以「虚构小周」返回签到岗' })).toBeVisible();
+    await expect(tab.getByText('虚构小林', { exact: false })).toHaveCount(0);
+    await tab.close();
     await page.close();
   } finally {
+    await service.close();
+  }
+});
+
+test('邀请页恢复网络后可重试，身份变化需重新确认且不消耗邀请', async ({ page }) => {
+  const service = await startService();
+  try {
+    const activity = await service.activity('虚构演练', '课程测试');
+    const first = await service.station(activity.id, '虚构引导岗');
+    const second = await service.station(activity.id, '虚构运动员');
+    await page.route('**/api/join/preview?*', (route) => route.abort(), { times: 1 });
+    await page.goto(second.url);
+    await page.getByRole('button', { name: '重新核对邀请' }).click();
+    await expect(page.getByRole('button', { name: '加入岗位', exact: true })).toBeVisible();
+    const accepted = await page.request.post(service.origin + '/api/join?role=station', {
+      headers: { origin: service.origin }, data: { token: first.token, name: '虚构小林' },
+    });
+    expect(accepted.status()).toBe(200);
+    await page.getByLabel('姓名或称呼').fill('虚构小周');
+    await page.getByRole('button', { name: '加入岗位', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('身份已变化');
+    await expect(page.getByRole('link', { name: '以「虚构小林」返回虚构引导岗' })).toBeVisible();
+    await page.getByLabel('姓名或称呼').fill('虚构小周');
+    await page.getByRole('button', { name: '确认切换并加入' }).click();
+    await expect(page.locator('.personal-attendance')).toContainText('虚构小周');
+  } finally {
+    await page.close();
     await service.close();
   }
 });

@@ -45,7 +45,10 @@ export function Publish({
   const [deadline, setDeadline] = useState<DateTimeValue>({ date: '', time: '' });
   const [deadlineError, setDeadlineError] = useState('');
   const [multi, setMulti] = useState(false);
-  const [stationIds, setStationIds] = useState<string[]>([]);
+  const [singleSelection, setSingleSelection] = useState(stations[0]?.id ?? '');
+  const [multiSelection, setStationIds] = useState<string[]>([]);
+  const singleTarget = stations.some((station) => station.id === singleSelection) ? singleSelection : '';
+  const stationIds = stations.map((station) => station.id).filter((id) => multiSelection.includes(id));
   useEffect(() => {
     if (publishedId && publishedId === submittedId.current) {
       setText('');
@@ -64,7 +67,7 @@ export function Publish({
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    if (multi ? !stationIds.length : !singleTarget) return;
     const { date, time } = deadline;
     const ackDeadline = date && time ? new Date(date + 'T' + time).getTime() : null;
     let issue = '';
@@ -91,7 +94,7 @@ export function Publish({
     submittedId.current = send({
       type: 'publish',
       payload: {
-        ...(multi ? { stationIds } : { stationId: String(data.get('stationId')) }),
+        ...(multi ? { stationIds } : { stationId: singleTarget }),
         text,
         ackDeadline,
       },
@@ -103,7 +106,7 @@ export function Publish({
         <h2>发布指令</h2>
       </div>
       <form onSubmit={submit}>
-        {stations.length > 1 && (
+        {(stations.length > 1 || multi) && (
           <div className="dispatch-mode" role="group" aria-label="发送范围">
             <button
               type="button"
@@ -148,8 +151,8 @@ export function Publish({
                     }
                     onChange={(event) => {
                       const checked = event.currentTarget.checked;
-                      setStationIds((selected) =>
-                        checked ? [...selected, station.id] : selected.filter((id) => id !== station.id),
+                      setStationIds(
+                        checked ? [...stationIds, station.id] : stationIds.filter((id) => id !== station.id),
                       );
                     }}
                   />
@@ -164,7 +167,14 @@ export function Publish({
         ) : (
           <label>
             目标岗位
-            <select required name="stationId" disabled={blocked}>
+            <select
+              required
+              name="stationId"
+              disabled={blocked}
+              value={singleTarget}
+              onChange={(event) => setSingleSelection(event.target.value)}
+            >
+              {!singleTarget && <option value="" disabled>请选择岗位</option>}
               {stations.map((station) => (
                 <option key={station.id} value={station.id}>
                   {station.name}
@@ -209,7 +219,7 @@ export function Publish({
           </div>
           <FormFeedback error message={deadlineError || deadlineFeedback} />
         </div>
-        <button className="primary wide" disabled={blocked || (multi && !stationIds.length)}>
+        <button className="primary wide" disabled={blocked || (multi ? !stationIds.length : !singleTarget)}>
           发布指令
         </button>
       </form>

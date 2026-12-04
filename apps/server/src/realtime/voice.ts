@@ -124,6 +124,13 @@ export class VoiceRooms {
     this.channels.clear();
   }
 
+  closeStation(stationId: string) {
+    const channel = this.channels.get(stationId);
+    if (!channel) return;
+    this.channels.delete(stationId);
+    for (const peer of channel.listeners) peer.socket.close(1008, 'station removed');
+  }
+
   private connect(stationId: string, peer: Listener) {
     let existing = this.channels.get(stationId);
     if (!existing) {
@@ -203,6 +210,7 @@ export class VoiceRooms {
       (socket, req) => {
         try {
           const { hash, session } = credentials(req);
+          requireStation(this.db, req.query.activityId!, req.query.stationId!);
           const lease = this.db.one<{ expiresAt: number }>(
             'SELECT expires_at AS expiresAt FROM sessions WHERE token_hash=?',
             hash,

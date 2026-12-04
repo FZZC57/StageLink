@@ -18,17 +18,20 @@ function StationInvitations({
   members,
   blocked,
   serverTime,
+  onRemoved,
 }: {
   activityId: string;
   station: Station;
   members: StaffMember[];
   blocked: boolean;
   serverTime: number | null;
+  onRemoved: (name: string) => void;
 }) {
   const [count, setCount] = useState('1');
   const [invitations, setInvitations] = useState<Record<string, Invite>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [listMode, setListMode] = useState<'auto' | 'open' | 'closed'>('auto');
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     memberId: string;
     action: 'withdraw' | 'replace';
@@ -114,6 +117,20 @@ function StationInvitations({
       setPending(null);
     }
   }
+  async function removeStation() {
+    setPending('remove');
+    setError('');
+    setNotice('');
+    try {
+      await api('/activities/' + activityId + '/stations/' + station.id + '/remove', {});
+      onRemoved(station.name);
+      setConfirmRemoval(false);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(null);
+    }
+  }
   return (
     <article className="invite-row" data-station-id={station.id}>
       <div className="invite-head">
@@ -121,10 +138,33 @@ function StationInvitations({
           <h3>{station.name}</h3>
           {station.description && <p className="muted">{station.description}</p>}
         </div>
-        <span className="count">
-          到岗 {arrivedCount} / {members.length} 人
-        </span>
+        <div className="station-management">
+          <span className="count">到岗 {arrivedCount} / {members.length} 人</span>
+          <button
+            type="button"
+            className="text-button remove-station"
+            aria-expanded={confirmRemoval}
+            aria-controls={'remove-station-' + station.id}
+            disabled={blocked || pending !== null}
+            onClick={() => setConfirmRemoval(!confirmRemoval)}
+          >
+            删除岗位
+          </button>
+        </div>
       </div>
+      {confirmRemoval && (
+        <div className="station-removal-confirm" id={'remove-station-' + station.id}>
+          <p>删除「{station.name}」后，成员将退出岗位和对讲，邀请链接失效。已有指令和回执可在执行记录中查看。</p>
+          <div className="button-row">
+            <button type="button" className="secondary" disabled={pending !== null} onClick={() => setConfirmRemoval(false)}>
+              取消删除
+            </button>
+            <button type="button" className="secondary remove-station" disabled={blocked || pending !== null} onClick={removeStation}>
+              {pending === 'remove' ? '正在删除…' : '确认删除岗位'}
+            </button>
+          </div>
+        </div>
+      )}
       <form className="invitation-count" onSubmit={generate}>
         <label>
           本次邀请人数
@@ -351,6 +391,7 @@ export function Stations({
     <div className={'columns invite-layout' + (snapshot.stations.length ? '' : ' first-station')}>
       <section className="panel">
         <h2>人员邀请</h2>
+        <FormFeedback message={notice} />
         <details className="invite-instructions">
           <summary>人数调整与邀请说明</summary>
           <p>一人一份邀请，每次可新增 1–{MAX_STAFF_INVITATIONS} 人。链接仅限使用一次。</p>
@@ -367,6 +408,7 @@ export function Stations({
             members={snapshot.staff.filter((member) => member.stationId === station.id)}
             blocked={blocked}
             serverTime={serverTime}
+            onRemoved={(name) => setNotice('已删除「' + name + '」。')}
           />
         ))}
       </section>
@@ -386,7 +428,6 @@ export function Stations({
           </button>
         </form>
         <FormFeedback error message={error} />
-        <FormFeedback message={notice} />
       </section>
     </div>
   );

@@ -95,7 +95,7 @@ test('虚构引导岗与负责人轮流对讲，切换到岗位任务仍可收�
     await talk(manager).click();
     await expect.poll(toMember).toBeGreaterThan(before + 2);
     await member.getByRole('button', { name: '已准备，确认到岗' }).click();
-    await member.getByRole('button', { name: '执行记录' }).click();
+    await expect(member.getByRole('button', { name: '执行记录' })).toHaveCount(0);
     await expect(monitor).toContainText('正在讲话');
     await monitor.getByRole('button', { name: '返回对讲' }).click();
     await expect(talk(member)).toBeDisabled();

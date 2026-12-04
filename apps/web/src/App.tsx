@@ -97,7 +97,11 @@ export function App() {
   useEffect(() => {
     const update = () => setPath(new URL(location.href));
     window.addEventListener('popstate', update);
-    return () => window.removeEventListener('popstate', update);
+    window.addEventListener('hashchange', update);
+    return () => {
+      window.removeEventListener('popstate', update);
+      window.removeEventListener('hashchange', update);
+    };
   }, []);
   useEffect(() => {
     if (registering && activeSession && !loading) navigate('/', true);
@@ -136,7 +140,8 @@ export function App() {
         : path.searchParams.get('activity');
   const requestedView = path.searchParams.get('view');
   const view =
-    requestedView === 'records' || requestedView === 'voice' || (role === 'manager' && requestedView === 'stations')
+    requestedView === 'voice' ||
+    (role === 'manager' && (requestedView === 'records' || requestedView === 'stations'))
       ? requestedView
       : 'overview';
   function setView(next: RoomView) {

@@ -355,7 +355,7 @@ export class RoomConnection {
     if (this.state.action !== 'unknown') return;
     this.pending = null;
     this.persist();
-    this.update({ action: 'idle', failed: false, feedback: '已停止重试。现场进展请以执行记录为准。' });
+    this.update({ action: 'idle', failed: false, feedback: '已停止重试。请核对工作台上同步后的状态。' });
   };
 
   private persist() {

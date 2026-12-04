@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   activityInputSchema,
+  invitationTokenSchema,
   joinSchema,
   loginSchema,
   sessionSchema,
@@ -18,6 +19,7 @@ import {
   findSession,
   join,
   login,
+  previewInvitation,
   registerManager,
   resolveSession,
   revokeSessions,
@@ -28,6 +30,7 @@ import {
   createStation,
   listActivities,
   listEvents,
+  removeStation,
   requireActivity,
   requireManager,
   requireStation,
@@ -173,11 +176,19 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     );
     return establish(reply, secret, previous);
   });
+  app.post('/api/join/preview', async (req) => {
+    const { token } = readBody(invitationTokenSchema, req.body);
+    const time = now();
+    const [current] = existingCredentials(req, 'station', time);
+    return previewInvitation(db, token, time, current?.hash ?? null);
+  });
   app.post('/api/join', async (req, reply) => {
     limit(req.ip, 'join');
-    const { token, name } = readBody(joinSchema, req.body);
+    const { token, name, expectedActorId } = readBody(joinSchema, req.body);
     const time = now();
     const previous = existingCredentials(req, 'station', time);
+    if (expectedActorId !== undefined && expectedActorId !== (previous[0]?.session.actorId ?? null))
+      throw new DomainError('STATION_SESSION_CHANGED', '浏览器的岗位身份已变化，请核对后再加入。', 409);
     const joined = join(
       db,
       token,
@@ -228,6 +239,15 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     return reply.code(201).send(station);
   });
   type StationParams = { id: string; sid: string };
+  app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/remove', async (req, reply) => {
+    const { id, sid } = req.params;
+    const events = removeStation(db, session(req), id, sid, now());
+    if (events.length) {
+      hub.closeStation(sid);
+      hub.publish(events);
+    }
+    return reply.code(204).send();
+  });
   function authorizeInvitations(req: FastifyRequest<{ Params: StationParams }>) {
     const owner = session(req);
     requireManager(owner);

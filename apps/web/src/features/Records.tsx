@@ -1,16 +1,21 @@
 import { useState } from 'react';
-import type { BusinessEvent, Session, Snapshot } from '@stagelink/contracts';
+import type { BusinessEvent, Snapshot } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { dateTime } from '../components/format';
 import { FormFeedback } from '../components/FormFeedback';
+import { TaskList } from './TaskList';
 
-export function Records({ snapshot, role }: { snapshot: Snapshot; role: Session['role'] }) {
+export function Records({ snapshot }: { snapshot: Snapshot }) {
   const [pages, setPages] = useState<BusinessEvent[][]>([]);
   const [stationId, setStationId] = useState('');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = pages.at(-1) ?? snapshot.events;
+  const archived = snapshot.archivedStations ?? [];
+  const stationNames = new Map(snapshot.stations.map((s) => [s.id, s.name]));
+  for (const station of archived) stationNames.set(station.id, station.name + '（已删除）');
+  const showArchivedTasks = archived.some((station) => station.id === stationId);
   const rows = current.filter(
     (event) =>
       (!stationId || event.payload.stationId === stationId) &&
@@ -24,8 +29,6 @@ export function Records({ snapshot, role }: { snapshot: Snapshot; role: Session[
     try {
       const page = await api<BusinessEvent[]>(
         '/activities/' + snapshot.activity.id + '/records?beforeSeq=' + before,
-        undefined,
-        role,
       );
       setPages([...pages, page]);
     } catch (cause) {
@@ -54,14 +57,21 @@ export function Records({ snapshot, role }: { snapshot: Snapshot; role: Session[
           筛选岗位
           <select value={stationId} onChange={(e) => setStationId(e.target.value)}>
             <option value="">全部岗位</option>
-            {snapshot.stations.map((station) => (
-              <option key={station.id} value={station.id}>
-                {station.name}
+            {Array.from(stationNames, ([id, name]) => (
+              <option key={id} value={id}>
+                {name}
               </option>
             ))}
           </select>
         </label>
       </div>
+      {showArchivedTasks && (
+        <TaskList
+          key={stationId}
+          tasks={snapshot.tasks.filter((task) => task.stationId === stationId)}
+          members={[]}
+        />
+      )}
       <ol className="records">
         {rows.map((event) => (
           <li key={event.eventId}>
@@ -69,8 +79,7 @@ export function Records({ snapshot, role }: { snapshot: Snapshot; role: Session[
             <div>
               {event.payload.summary}
               <small>
-                {snapshot.stations.find((station) => station.id === event.payload.stationId)?.name ??
-                  '活动工作台'}
+                {event.payload.stationId ? stationNames.get(event.payload.stationId) : '活动工作台'}
               </small>
             </div>
           </li>

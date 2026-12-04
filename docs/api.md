@@ -12,12 +12,14 @@
 | GET /api/activities | 负责人 | 200 自己的活动数组 |
 | POST /api/activities | 负责人，`{name,kind,location,startsAt,description}` | 201 活动，含 id；startsAt 可空，用带时区的 ISO 时间 |
 | POST /api/activities/:id/stations | 活动负责人，`{name,description}` | 201 岗位，保留兼容准备字段，新岗位默认 NOT_READY |
+| POST /api/activities/:id/stations/:sid/remove | 活动负责人，`{}` | 204，归档岗位，撤销该岗邀请与会话。重复删除同一岗位也返回 204 |
 | POST /api/activities/:id/stations/:sid/invitations | 活动负责人，`{count}`，整数 1–100 | 200 `{invitations:[{memberId,name,url,expiresAt,inviteVersion}]}`，每份新增一个人员名额 |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/renew | 活动负责人，`{}`；成员须属于该活动、岗位 | 200 `{memberId,name,url,expiresAt,inviteVersion}`，为同一成员补发邀请，应到人数保持不变 |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/replace | 活动负责人，`{}`，更换该岗位已加入且仍在册的成员 | 200 `{memberId,name,url,expiresAt,inviteVersion}`，返回新成员的 ID 和一次性邀请。原成员会话与邀请立即失效。重复更换同一原成员不会额外增加名额。 |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/withdraw | 活动负责人，`{}`，撤回指定岗位尚未加入的名额 | 204，对应邀请立即失效，应到人数减少。重复撤回返回 204。成员已经加入时返回 409 MEMBER_JOINED |
 | POST /api/activities/:id/stations/:sid/invite | 旧单人入口，活动负责人 | 200 一份人员邀请，含 `{url,expiresAt}`；每次新增一人，不替换同岗其他人 |
-| POST /api/join | `{token,name?}`，token 来自一次性链接 fragment；name 去除首尾空白后为 1–80 字符的姓名或称呼 | 200 绑定具体成员、岗位与活动的会话及 Cookie；省略 name 兼容旧客户端 |
+| POST /api/join/preview | `{token}`，浏览器可携带当前岗位会话 | 200，返回当前浏览器的成员身份（可为空）和邀请状态。可用邀请附活动及岗位名称。预览不会兑换邀请或切换身份 |
+| POST /api/join | `{token,name?,expectedActorId?}`，token 来自一次性链接 fragment，name 为去除首尾空白后的 1–80 字符称呼 | 200，设置该成员的岗位会话。新版页面提交预览时的成员 ID，未登录时传 `null`。身份已变更时返回 409 `STATION_SESSION_CHANGED`，页面重新核对后可再提交 |
 | GET /api/activities/:id/snapshot | 活动会话 | 200 授权视图与 throughSeq |
 | GET /api/activities/:id/requests/:requestId | 当前会话，只能核实自己在此活动提交的现场操作 | 200 原始 result；没有该请求时返回 404 REQUEST_NOT_FOUND |
 | GET /api/activities/:id/records?beforeSeq=N | 活动会话；游标可省 | 200 事件数组，按 seq 倒序，最多 100 条；下一页传最后一条的 seq |
@@ -27,6 +29,8 @@
 批量邀请在一个事务里新增对应成员及一次性邀请，`count` 指该岗位新增的应到名额。已加入成员兑换补发邀请时，若提交的称呼与原称呼不同，返回 409 `MEMBER_NAME_MISMATCH`，邀请仍可重试。本人成功兑换后才替换旧会话，保留成员 ID、首次到岗时间和回执。
 
 邀请 token 原文只在新增、补发或换人成功的响应中返回。刷新页面后若需要再次分发，在当前成员的名额上补发即可。
+
+删除岗位后，负责人快照的 `archivedStations` 提供归档岗位的 ID 和原名，可用于筛选历史任务与个人回执。到岗统计和新指令仅使用在用岗位。活动中可以重建同名岗位，新岗位具有独立 ID。
 
 撤回与兑换各自在 SQLite 写事务里核对成员状态。同一名额同时收到两个请求时，先成功的操作决定结果。撤回成功只记录一次 `staff.invitation_withdrawn` 事件。人员快照的 `hasJoined` 表示成员曾经兑换过邀请，退出、掉线和补发都会保留这个标记。旧服务端省略该字段时，客户端隐藏撤回操作。
 
