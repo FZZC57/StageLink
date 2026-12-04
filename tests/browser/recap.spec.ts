@@ -34,6 +34,16 @@ test('现场改令后岗位收到新安排，负责人可以下载复盘表', as
     await expect(next).toContainText('待确认');
     await next.getByRole('button', { name: '确认收到' }).click();
     await expect(next).toContainText('本人已回执');
+    const command = page.getByRole('combobox', { name: /^原指令/ });
+    await expect(command).toHaveValue('');
+    await expect(page.getByLabel('取消原因')).toHaveValue('');
+    await expect(page.getByLabel('替代指令（留空仅取消）')).toHaveValue('');
+    await command.selectOption({ index: 1 });
+    await page.getByLabel('取消原因').fill('活动结束');
+    await page.getByRole('button', { name: '确认更改' }).click();
+    await expect(next).toContainText('已取消');
+    await expect(next).toContainText('活动结束');
+    await expect(worker.locator('.task')).toHaveCount(2);
     await page.getByRole('button', { name: '执行记录' }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('link', { name: '导出活动复盘 CSV' }).click();

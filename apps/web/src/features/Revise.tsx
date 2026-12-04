@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { Snapshot } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
 
@@ -5,11 +6,21 @@ export function Revise({
   snapshot,
   blocked,
   send,
+  successfulRequestId,
 }: {
   snapshot: Snapshot;
   blocked: boolean;
   send: RoomConnection['send'];
+  successfulRequestId: string | null;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const submittedId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (successfulRequestId && successfulRequestId === submittedId.current) {
+      formRef.current?.reset();
+      submittedId.current = undefined;
+    }
+  }, [successfulRequestId]);
   const active = new Set(snapshot.stations.map((s) => s.id));
   const choices = new Map(
     snapshot.tasks
@@ -21,12 +32,13 @@ export function Revise({
     <details className="panel">
       <summary>取消或替代指令</summary>
       <form
+        ref={formRef}
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
           const data = new FormData(form);
           const replacement = String(data.get('replacement')).trim();
-          send({
+          submittedId.current = send({
             type: 'revise',
             payload: {
               commandId: String(data.get('command')),

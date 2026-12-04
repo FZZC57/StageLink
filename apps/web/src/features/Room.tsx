@@ -172,13 +172,18 @@ export function Room({
       ) : manager ? (
         <div className="columns operations-layout">
           <StationOverview snapshot={snapshot} onAddStation={() => setView('stations')} />
-          <Revise snapshot={snapshot} blocked={blocked} send={connection.send} />
+          <Revise
+            snapshot={snapshot}
+            blocked={blocked}
+            send={connection.send}
+            successfulRequestId={state.successfulRequestId}
+          />
           {snapshot.stations.length > 0 && (
             <Publish
               stations={snapshot.stations}
               blocked={blocked}
               send={connection.send}
-              publishedId={state.publishedId}
+              publishedId={state.successfulRequestId}
               getServerTime={connection.getServerTime}
               deadlineFeedback={deadlineFeedback ? state.feedback : ''}
               clearDeadlineFeedback={connection.clearDeadlineFeedback}

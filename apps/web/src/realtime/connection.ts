@@ -17,7 +17,7 @@ export type RoomState = {
   feedback: string;
   feedbackTarget?: 'deadline';
   failed: boolean;
-  publishedId: string | null;
+  successfulRequestId: string | null;
 };
 
 export const phaseLabel: Record<Phase, string> = {
@@ -60,7 +60,7 @@ export class RoomConnection {
     action: 'idle',
     feedback: '',
     failed: false,
-    publishedId: null,
+    successfulRequestId: null,
   };
   private pending: Operation | null = null;
   private listeners = new Set<() => void>();
@@ -319,7 +319,6 @@ export class RoomConnection {
 
   private resolve(result: OperationResult) {
     if (!this.pending || this.pending.requestId !== result.requestId) return;
-    const published = this.pending.type === 'publish' && result.ok;
     const lateDeadline =
       this.pending.type === 'publish' && !result.ok && result.code === 'DEADLINE_PASSED'
         ? this.pending.payload.ackDeadline
@@ -337,7 +336,7 @@ export class RoomConnection {
             : result.message || '操作未成功',
       feedbackTarget: lateDeadline != null ? 'deadline' : undefined,
       failed: !result.ok,
-      publishedId: published ? result.requestId : this.state.publishedId,
+      successfulRequestId: result.ok ? result.requestId : this.state.successfulRequestId,
     });
   }
 
