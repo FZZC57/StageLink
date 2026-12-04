@@ -10,24 +10,14 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
   });
   const worker = await phone.newPage();
   const text = '请检查虚构入口标牌';
-  let disconnected = false;
   let holdSnapshot = false;
-  let disconnect = () => {};
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   try {
     await worker.routeWebSocket('**/ws?*', (client) => {
-      if (disconnected) {
-        client.close({ code: 4001 });
-        return;
-      }
       const server = client.connectToServer();
-      disconnect = () => {
-        client.close({ code: 4001 });
-        server.close();
-      };
       server.onMessage(async (data) => {
         if (holdSnapshot) await gate;
         client.send(data);
@@ -54,9 +44,7 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
       .filter({ hasText: earlierText })
       .getByRole('button', { name: '确认收到' });
     await expect(earlierAck).toBeEnabled();
-    disconnected = true;
     await phone.setOffline(true);
-    disconnect();
     await expect(worker.getByRole('status')).toContainText('连接中断');
     await expect(ready).toBeDisabled();
     await expect(earlierAck).toBeDisabled();
@@ -66,7 +54,6 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     const workerTask = worker.locator('.task').filter({ hasText: text });
     await expect(managerTask).toContainText('待确认');
     await expect(workerTask).toHaveCount(0);
-    disconnected = false;
     holdSnapshot = true;
     await phone.setOffline(false);
     await expect(worker.getByRole('status')).toContainText('正在同步');
@@ -90,6 +77,35 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
   } finally {
     release();
     await phone.close();
+    await service.close();
+  }
+});
+
+test('浏览器误报离线时，岗位首次进入和手动重连都能同步本机服务', async ({ page }) => {
+  const service = await startService();
+  try {
+    const activity = await service.activity('虚构局域网演练', '课程测试');
+    const station = await service.station(activity.id, '虚构引导岗');
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'onLine', { get: () => false });
+    });
+    const joined = await page.request.post(service.origin + '/api/join?role=station', {
+      headers: { origin: service.origin },
+      data: { token: station.token, name: '虚构引导员' },
+    });
+    expect(joined.status()).toBe(200);
+    await page.goto(service.origin + '/station');
+    const ready = page.getByRole('button', { name: '已准备，确认到岗' });
+    await expect(page.getByRole('heading', { name: '虚构引导岗' })).toBeVisible();
+    await expect(ready).toBeEnabled();
+
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(ready).toBeDisabled();
+    await page.getByRole('button', { name: '立即重连' }).click();
+    await expect(page.locator('.connection')).toHaveText('已连接');
+    await expect(ready).toBeEnabled();
+  } finally {
+    await page.close();
     await service.close();
   }
 });

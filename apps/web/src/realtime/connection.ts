@@ -118,6 +118,7 @@ export class RoomConnection {
   start() {
     this.active = true;
     window.addEventListener('online', this.resume);
+    window.addEventListener('offline', this.onOffline);
     window.addEventListener('pageshow', this.resume);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.connect();
@@ -129,6 +130,7 @@ export class RoomConnection {
     window.clearTimeout(this.responseTimer);
     window.clearTimeout(this.syncTimer);
     window.removeEventListener('online', this.resume);
+    window.removeEventListener('offline', this.onOffline);
     window.removeEventListener('pageshow', this.resume);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.socket?.close();
@@ -137,6 +139,18 @@ export class RoomConnection {
 
   private onVisibility = () => {
     if (document.visibilityState === 'visible') this.resume();
+  };
+
+  private onOffline = () => {
+    if (this.state.phase === 'unauthorized' || this.state.phase === 'forbidden') return;
+    window.clearTimeout(this.retryTimer);
+    window.clearTimeout(this.responseTimer);
+    window.clearTimeout(this.syncTimer);
+    const stale = this.socket;
+    this.socket = null;
+    stale?.close();
+    this.update({ phase: 'offline' });
+    this.markUnknown();
   };
 
   resume = () => {
@@ -240,11 +254,13 @@ export class RoomConnection {
       const unauthorized = event.code === 4401 || event.code === 4403 || event.code === 1008;
       this.update({ phase: unauthorized ? 'unauthorized' : 'offline' });
       if (this.pending) this.markUnknown();
-      if (!unauthorized) {
+      if (unauthorized) return;
+      // 系统离线时暂停后台重试；首次进入和手动重连仍可探测局域网服务。
+      if (navigator.onLine) {
         const backoff = Math.min(15000, 500 * 2 ** this.retries++);
         this.retryTimer = window.setTimeout(() => this.connect(), backoff * (0.8 + Math.random() * 0.4));
-        if (!opened) void this.checkAccessAfterHandshakeFailure();
       }
+      if (!opened) void this.checkAccessAfterHandshakeFailure();
     };
   }
 
