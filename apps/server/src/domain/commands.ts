@@ -35,6 +35,7 @@ export function expirePending(db: Store, now: number, activityId?: string) {
       `SELECT c.id,c.activity_id AS activityId,t.station_id AS stationId FROM command_targets t
        JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
        WHERE s.removed_at IS NULL AND t.status='PENDING' AND c.ack_deadline<=?
+       AND NOT EXISTS (SELECT 1 FROM command_revisions WHERE command_id=c.id)
        AND (? IS NULL OR c.activity_id=?)`,
       now,
       activityId ?? null,
@@ -134,6 +135,11 @@ function recordReceipt(
     station.id,
   );
   if (!target) throw forbidden();
+  if (
+    target.state !== 'COMPLETED' &&
+    db.one('SELECT 1 FROM command_revisions WHERE command_id=?', commandId)
+  )
+    return { ok: false, code: 'CANCELLED', message: '原指令已取消' };
   if (target.state === 'PENDING' && target.ackDeadline !== null && now >= target.ackDeadline) {
     events.push(expire(db, op.activityId, commandId, station.id, now));
     target.state = 'EXPIRED';
@@ -225,6 +231,51 @@ function change(
   now: number,
   events: BusinessEvent[],
 ): Outcome {
+  if (op.type === 'revise') {
+    requireManager(session);
+    const { commandId, reason, replacement } = op.payload;
+    const targets = db.all<{ id: string; text: string }>(
+      `SELECT t.station_id AS id,c.content AS text
+      FROM command_targets t JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
+      WHERE t.command_id=? AND c.activity_id=? AND s.removed_at IS NULL
+      AND t.status IN ('PENDING','ACKNOWLEDGED','BLOCKED')
+      AND NOT EXISTS (SELECT 1 FROM command_revisions WHERE command_id=c.id)`,
+      commandId,
+      op.activityId,
+    );
+    if (!targets.length) throw new DomainError('INVALID_STATE', '没有可取消的执行中岗位', 409);
+    const next = replacement
+      ? publish(
+          db,
+          {
+            ...op,
+            type: 'publish',
+            payload: {
+              stationIds: targets.map((t) => t.id),
+              text: replacement,
+            },
+          },
+          now,
+          events,
+        ).commandId
+      : null;
+    db.run('INSERT INTO command_revisions VALUES(?,?,?)', commandId, reason, next ?? null);
+    for (const target of targets)
+      db.run('INSERT INTO cancelled_targets VALUES(?,?)', commandId, target.id);
+    for (const target of targets)
+      events.push(
+        recordEvent(
+          db,
+          op.activityId,
+          target.id,
+          'command.cancelled',
+          '取消「' + target.text + '」 · ' + reason + (replacement ? ' · 新指令：' + replacement : ''),
+          now,
+          commandId,
+        ),
+      );
+    return { ok: true, commandId: next ?? commandId };
+  }
   if (op.type === 'publish') {
     requireManager(session);
     return publish(db, op, now, events);

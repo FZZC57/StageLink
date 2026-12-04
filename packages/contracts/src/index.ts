@@ -5,7 +5,14 @@ const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const name = z.string().trim().min(1).max(80);
 const description = z.string().trim().max(400);
 export const readinessSchema = z.enum(['NOT_READY', 'READY', 'ISSUE']);
-export const taskStateSchema = z.enum(['PENDING', 'ACKNOWLEDGED', 'BLOCKED', 'COMPLETED', 'EXPIRED']);
+export const taskStateSchema = z.enum([
+  'PENDING',
+  'ACKNOWLEDGED',
+  'BLOCKED',
+  'COMPLETED',
+  'EXPIRED',
+  'CANCELLED',
+]);
 
 export const activityInputSchema = z
   .object({
@@ -59,6 +66,9 @@ export const taskSchema = z.object({
   ackDeadline: timestamp.nullable(),
   state: taskStateSchema,
   issueNote: z.string().default(''),
+  cancelReason: z.string().nullable().optional(),
+  replacementText: z.string().nullable().optional(),
+  originalText: z.string().nullable().optional(),
   createdAt: timestamp,
   acknowledgedAt: timestamp.nullable(),
   completedAt: timestamp.nullable(),
@@ -146,6 +156,15 @@ const resume = envelope.extend({ type: z.literal('resume'), payload: commandTarg
 
 export const operationSchema = z.discriminatedUnion('type', [
   publish,
+  envelope
+    .extend({
+      type: z.literal('revise'),
+      payload: commandTarget.extend({
+        reason: z.string().trim().min(1).max(300),
+        replacement: z.string().trim().min(1).max(1000).optional(),
+      }),
+    })
+    .strict(),
   ready,
   ack,
   complete,

@@ -31,6 +31,7 @@ export const taskLabel: Record<Task['state'], string> = {
   BLOCKED: '执行受阻',
   COMPLETED: '已完成',
   EXPIRED: '已过期',
+  CANCELLED: '已取消',
 };
 
 const activityDateFormat = new Intl.DateTimeFormat('zh-CN', {

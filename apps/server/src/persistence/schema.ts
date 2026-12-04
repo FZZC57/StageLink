@@ -134,4 +134,10 @@ export const migrations = [
   DROP TABLE saved_stations;
   CREATE UNIQUE INDEX active_station_names ON stations(activity_id,name) WHERE removed_at IS NULL;
   ALTER TABLE sessions ADD COLUMN join_invite_hash TEXT;`,
+  `CREATE TABLE command_revisions (
+    command_id TEXT PRIMARY KEY REFERENCES commands(id), reason TEXT NOT NULL,
+    replacement_id TEXT UNIQUE REFERENCES commands(id)
+  );
+  CREATE TABLE cancelled_targets(command_id TEXT NOT NULL, station_id TEXT NOT NULL,
+    PRIMARY KEY(command_id,station_id), FOREIGN KEY(command_id,station_id) REFERENCES command_targets(command_id,station_id));`,
 ];

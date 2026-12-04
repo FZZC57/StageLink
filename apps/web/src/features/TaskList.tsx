@@ -11,7 +11,7 @@ function ReceiptActions({ task, operator }: { task: Task; operator: Operator }) 
   const { blocked, send } = operator;
   const payload = { commandId: task.id };
   const mine = task.memberReceipts?.find((receipt) => receipt.memberId === operator.id);
-  if (task.state === 'EXPIRED') return null;
+  if (task.state === 'EXPIRED' || task.state === 'CANCELLED') return null;
   if (mine?.acknowledgedAt === null || task.state === 'PENDING') {
     return (
       <button className="primary" disabled={blocked} onClick={() => send({ type: 'ack', payload })}>
@@ -187,6 +187,13 @@ export function TaskList({
                   </span>
                 </div>
                 <h3>{task.text}</h3>
+                {task.state === 'CANCELLED' && (
+                  <p>
+                    取消原因：{task.cancelReason}
+                    {task.replacementText && ' · 请执行：' + task.replacementText}
+                  </p>
+                )}
+                {task.originalText && <p>替代原指令：{task.originalText}</p>}
                 {task.ackDeadline !== null && <small>接单截止 {dateTime(task.ackDeadline)}</small>}
                 {task.acknowledgedAt !== null && <small>岗位接单 {dateTime(task.acknowledgedAt)}</small>}
                 {task.completedAt !== null && <small>报告完成 {dateTime(task.completedAt)}</small>}

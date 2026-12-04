@@ -8,6 +8,7 @@ import { StationOverview } from './StationOverview';
 import { TaskList } from './TaskList';
 import { Stations } from './Stations';
 import { Records } from './Records';
+import { Revise } from './Revise';
 import { VoicePanel } from './VoicePanel';
 import './room.css';
 
@@ -163,9 +164,7 @@ export function Room({
         state.phase !== 'forbidden' &&
         state.phase !== 'unauthorized' && <p className="empty">正在等待服务器同步活动数据…</p>
       ) : view === 'voice' ? (
-        state.phase !== 'live' && (
-          <p className="empty">活动连接恢复后，可以重新加入对讲频道。</p>
-        )
+        state.phase !== 'live' && <p className="empty">活动连接恢复后，可以重新加入对讲频道。</p>
       ) : manager && view === 'records' ? (
         <Records snapshot={snapshot} />
       ) : view === 'stations' && manager ? (
@@ -173,6 +172,7 @@ export function Room({
       ) : manager ? (
         <div className="columns operations-layout">
           <StationOverview snapshot={snapshot} onAddStation={() => setView('stations')} />
+          <Revise snapshot={snapshot} blocked={blocked} send={connection.send} />
           {snapshot.stations.length > 0 && (
             <Publish
               stations={snapshot.stations}

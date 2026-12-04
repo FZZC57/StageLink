@@ -62,6 +62,33 @@ describe('多岗位发令的事务与幂等', () => {
     return { protocolVersion: 1, type, requestId, activityId, payload: { commandId } };
   }
 
+  it('改令保留完成岗，替代指令重新接单，重复请求不重复发令', () => {
+    const id = applyOperation(db, operation({ stationIds, text: '东门签到' }), owner, () => 30).result
+      .commandId!;
+    applyOperation(db, receipt('ack', id, 'ack'), worker(stationIds[0]), () => 31);
+    applyOperation(db, receipt('complete', id, 'done'), worker(stationIds[0]), () => 32);
+    const revise: Operation = {
+      protocolVersion: 1,
+      type: 'revise',
+      activityId,
+      requestId: 'rev',
+      payload: { commandId: id, reason: '场地更换', replacement: '西门签到' },
+    };
+    const next = applyOperation(db, revise, owner, () => 33).result;
+    expect(next.ok).toBe(true);
+    expect(applyOperation(db, revise, owner, () => 34).result).toEqual(next);
+    const tasks = snapshot(db, activityId, owner, []).tasks;
+    expect(tasks.filter((t) => t.id === next.commandId).map((t) => t.state)).toEqual([
+      'PENDING',
+      'PENDING',
+    ]);
+    expect(tasks.filter((t) => t.id === id && t.state === 'CANCELLED')).toHaveLength(2);
+    expect(tasks.find((t) => t.id === id && t.stationId === stationIds[0])?.state).toBe('COMPLETED');
+    expect(
+      applyOperation(db, receipt('ack', id, 'late'), worker(stationIds[1]), () => 35).result.ok,
+    ).toBe(false);
+  });
+
   function count(table: string) {
     return db.one<{ n: number }>('SELECT count(*) AS n FROM ' + table)!.n;
   }

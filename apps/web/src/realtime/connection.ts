@@ -44,6 +44,7 @@ function actionLabel(operation: Operation) {
   const labels = {
     ready: '上报准备状态',
     arrive: '确认到岗',
+    revise: '修改指令安排',
     ack: '确认收到指令',
     complete: '报告完成',
     reportIssue: '报告困难',
