@@ -11,6 +11,7 @@ import {
 } from '@stagelink/contracts';
 import { DomainError, forbidden, unauthorized } from '../domain/errors.js';
 import { lookupOutcome } from '../domain/commands.js';
+import { recapCsv } from './recap.js';
 import type { Config } from '../config.js';
 import type { Store } from '../persistence/store.js';
 import type { Hub } from '../realtime/hub.js';
@@ -342,6 +343,15 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     '/api/activities/:id/requests/:requestId',
     async (req) => lookupOutcome(db, req.params.id, session(req), req.params.requestId),
   );
+  app.get<{Params:{id:string}}>('/api/activities/:id/recap.csv',async(req,reply)=>{
+    const manager=session(req);
+    requireManager(manager);
+    requireActivity(db,manager,req.params.id);
+    hub.expire(req.params.id);
+    return reply.header('Cache-Control','no-store')
+      .header('Content-Disposition','attachment; filename="stagelink-recap.csv"')
+      .type('text/csv; charset=utf-8').send(recapCsv(db,req.params.id));
+  });
   app.get<{ Params: { id: string }; Querystring: { beforeSeq?: string } }>(
     '/api/activities/:id/records',
     async (req) => {

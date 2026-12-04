@@ -41,6 +41,13 @@ export function Records({ snapshot }: { snapshot: Snapshot }) {
     <section className="panel">
       <div className="panel-heading">
         <h2>执行记录</h2>
+        <a
+          className="secondary"
+          download
+          href={'/api/activities/' + snapshot.activity.id + '/recap.csv?role=manager'}
+        >
+          导出活动复盘 CSV
+        </a>
         <span className="count">{pages.length === 0 ? '最新记录' : '历史记录'}</span>
       </div>
       <div className="record-tools">
