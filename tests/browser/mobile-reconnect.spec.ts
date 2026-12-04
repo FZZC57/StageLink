@@ -10,24 +10,14 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
   });
   const worker = await phone.newPage();
   const text = '请检查虚构入口标牌';
-  let disconnected = false;
   let holdSnapshot = false;
-  let disconnect = () => {};
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   try {
     await worker.routeWebSocket('**/ws?*', (client) => {
-      if (disconnected) {
-        client.close({ code: 4001 });
-        return;
-      }
       const server = client.connectToServer();
-      disconnect = () => {
-        client.close({ code: 4001 });
-        server.close();
-      };
       server.onMessage(async (data) => {
         if (holdSnapshot) await gate;
         client.send(data);
@@ -54,9 +44,7 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
       .filter({ hasText: earlierText })
       .getByRole('button', { name: '确认收到' });
     await expect(earlierAck).toBeEnabled();
-    disconnected = true;
     await phone.setOffline(true);
-    disconnect();
     await expect(worker.getByRole('status')).toContainText('连接中断');
     await expect(ready).toBeDisabled();
     await expect(earlierAck).toBeDisabled();
@@ -66,7 +54,6 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     const workerTask = worker.locator('.task').filter({ hasText: text });
     await expect(managerTask).toContainText('待确认');
     await expect(workerTask).toHaveCount(0);
-    disconnected = false;
     holdSnapshot = true;
     await phone.setOffline(false);
     await expect(worker.getByRole('status')).toContainText('正在同步');

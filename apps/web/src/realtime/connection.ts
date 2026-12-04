@@ -118,6 +118,7 @@ export class RoomConnection {
   start() {
     this.active = true;
     window.addEventListener('online', this.resume);
+    window.addEventListener('offline', this.onOffline);
     window.addEventListener('pageshow', this.resume);
     document.addEventListener('visibilitychange', this.onVisibility);
     this.connect();
@@ -129,6 +130,7 @@ export class RoomConnection {
     window.clearTimeout(this.responseTimer);
     window.clearTimeout(this.syncTimer);
     window.removeEventListener('online', this.resume);
+    window.removeEventListener('offline', this.onOffline);
     window.removeEventListener('pageshow', this.resume);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.socket?.close();
@@ -139,9 +141,22 @@ export class RoomConnection {
     if (document.visibilityState === 'visible') this.resume();
   };
 
+  private onOffline = () => {
+    if (this.state.phase === 'unauthorized' || this.state.phase === 'forbidden') return;
+    window.clearTimeout(this.retryTimer);
+    window.clearTimeout(this.responseTimer);
+    window.clearTimeout(this.syncTimer);
+    const stale = this.socket;
+    this.socket = null;
+    stale?.close();
+    this.update({ phase: 'offline' });
+    this.markUnknown();
+  };
+
   resume = () => {
     if (
       !this.active ||
+      !navigator.onLine ||
       this.state.phase === 'forbidden' ||
       this.socket?.readyState === WebSocket.CONNECTING
     )
@@ -189,6 +204,10 @@ export class RoomConnection {
   private connect() {
     window.clearTimeout(this.retryTimer);
     if (!this.active) return;
+    if (!navigator.onLine) {
+      this.onOffline();
+      return;
+    }
     this.update({ phase: this.state.snapshot ? 'syncing' : 'connecting' });
     const url = new URL('/ws', window.location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';

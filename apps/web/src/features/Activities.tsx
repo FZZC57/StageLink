@@ -4,7 +4,7 @@ import type { Activity } from '@stagelink/contracts';
 import { api, errorMessage } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 import { DateTimeFields, type DateTimeValue } from '../components/DateTimeFields';
-import { activityStartTime } from '../components/format';
+import { activityStartTime, parseLocalTime } from '../components/format';
 import './activities.css';
 
 const month = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'numeric' });
@@ -81,6 +81,13 @@ export function Activities({ enter }: { enter: (id: string, setup?: boolean) => 
       if (missing instanceof HTMLButtonElement) missing.focus();
       return;
     }
+    const startsAt = date && time ? parseLocalTime(date, time) : null;
+    if (date && time && !startsAt) {
+      setError('该时刻在当前时区不存在，请重新选择活动开始时间。');
+      const field = event.currentTarget.elements.namedItem('startTime');
+      if (field instanceof HTMLButtonElement) field.focus();
+      return;
+    }
     setPending(true);
     setError('');
     try {
@@ -89,7 +96,7 @@ export function Activities({ enter }: { enter: (id: string, setup?: boolean) => 
         kind: data.get('kind'),
         location: data.get('location'),
         description: data.get('description'),
-        startsAt: date && time ? new Date(date + 'T' + time).toISOString() : null,
+        startsAt: startsAt?.toISOString() ?? null,
       });
       enter(activity.id, true);
     } catch (cause) {

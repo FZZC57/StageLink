@@ -102,12 +102,12 @@ test('用中文日历和时刻选择开始时间，成对校验并保存本地�
     const clock = page.getByRole('dialog', { name: '选择时间' });
     const submit = page.getByRole('button', { name: '创建并进入' });
 
-    async function chooseDate() {
+    async function chooseDate(month = 1, day = 15) {
       await date.click({ position: { x: 10, y: 18 } });
       await calendar.getByLabel('年份').fill('2027');
       await calendar.getByLabel('年份').press('Tab');
-      await calendar.getByLabel('月份').selectOption('1');
-      await calendar.getByRole('button', { name: '2027年1月15日', exact: true }).click();
+      await calendar.getByLabel('月份').selectOption(String(month));
+      await calendar.getByRole('button', { name: `2027年${month}月${day}日`, exact: true }).click();
       await expect(calendar).toBeHidden();
     }
 
@@ -137,6 +137,17 @@ test('用中文日历和时刻选择开始时间，成对校验并保存本地�
     await expect(time).toContainText('18:30');
     await submit.click();
     await expect(date).toBeFocused();
+    await chooseDate(3, 14);
+    await time.click();
+    await clock.getByLabel('小时').selectOption('02');
+    await clock.getByRole('button', { name: '确定' }).click();
+    await submit.click();
+    await expect(page.getByRole('alert')).toContainText('该时刻在当前时区不存在');
+    await expect(time).toBeFocused();
+    expect(await service.json('/api/activities', undefined, service.owner)).toEqual([]);
+    await time.click();
+    await clock.getByLabel('小时').selectOption('18');
+    await clock.getByRole('button', { name: '确定' }).click();
     await chooseDate();
     await submit.click();
 

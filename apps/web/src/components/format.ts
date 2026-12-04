@@ -1,5 +1,20 @@
 import type { StaffMember, Station, Task } from '@stagelink/contracts';
 
+export function localFields(timestamp: number) {
+  const d = new Date(timestamp);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+}
+
+export function parseLocalTime(date: string, time: string) {
+  const value = new Date(date + 'T' + time);
+  const local = localFields(value.getTime());
+  return local.date === date && local.time === time ? value : null;
+}
+
 export function attendanceLabel(member: StaffMember) {
   if (member.arrivedAt !== null) return '已到岗';
   return member.hasJoined === false ? '待加入' : '待到岗';

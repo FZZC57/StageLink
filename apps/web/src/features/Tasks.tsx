@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import type { StaffMember, Station } from '@stagelink/contracts';
 import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
-import { attendanceLabel, dateTime, readinessLabel } from '../components/format';
+import { attendanceLabel, dateTime, localFields, parseLocalTime, readinessLabel } from '../components/format';
 import { DateTimeFields, type DateTimeValue } from '../components/DateTimeFields';
 import { FormFeedback } from '../components/FormFeedback';
 
@@ -13,15 +13,6 @@ const deadlineFormat = new Intl.DateTimeFormat('zh-CN', {
   timeStyle: 'medium',
   hourCycle: 'h23',
 });
-
-function localFields(timestamp: number): DateTimeValue {
-  const d = new Date(timestamp);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return {
-    date: `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
-    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
-  };
-}
 
 export function Publish({
   stations,
@@ -66,17 +57,16 @@ export function Publish({
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const { date, time } = deadline;
-    const ackDeadline = date && time ? new Date(date + 'T' + time).getTime() : null;
+    const ackDeadline = date && time ? parseLocalTime(date, time)?.getTime() ?? null : null;
     let issue = '';
     let correction = date ? 'deadlineTime' : 'deadlineDate';
     if (Boolean(date) !== Boolean(time)) {
       issue = date ? '请选择接单截止时刻。' : '请选择接单截止日期。';
+    } else if (date && time && ackDeadline === null) {
+      issue = '该时刻在当前时区不存在，请重新选择接单截止时间。';
     } else if (ackDeadline !== null) {
       const now = getServerTime();
-      const local = localFields(ackDeadline);
-      if (local.date !== date || local.time !== time) {
-        issue = '该时刻在当前时区不存在，请重新选择接单截止时间。';
-      } else if (now !== null && ackDeadline <= now) {
+      if (now !== null && ackDeadline <= now) {
         issue = `所选截止时间为 ${deadlineFormat.format(ackDeadline)}，当前服务器时间约为 ${deadlineFormat.format(now)}。请选择更晚的时刻。`;
         if (date < localFields(now).date) correction = 'deadlineDate';
       }
