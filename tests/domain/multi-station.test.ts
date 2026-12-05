@@ -11,6 +11,7 @@ import {
 } from '@stagelink/contracts';
 import { applyOperation, expirePending } from '../../apps/server/src/domain/commands.js';
 import { createActivity, createStation, snapshot } from '../../apps/server/src/modules/activities.js';
+import { removeStation } from '../../apps/server/src/modules/station-removal.js';
 import { Store } from '../../apps/server/src/persistence/store.js';
 
 // 本文件的活动、岗位、账号和指令均为虚构测试数据。
@@ -311,6 +312,31 @@ describe('多岗位发令的事务与幂等', () => {
     });
     expect(snapshot(db, activityId, worker(stationIds[1]), []).tasks).toHaveLength(1);
     expect(snapshot(db, activityId, worker(stationIds[2]), []).tasks).toEqual([]);
+  });
+
+  it('在截止时刻删除岗位先结算本站逾期，未来期限冻结，其他岗位独立结算', () => {
+    const [archived, active] = stationIds;
+    const due = applyOperation(
+      db,
+      operation({ stationIds: [archived, active], text: '虚构集合确认', ackDeadline: 100 }),
+      owner,
+      () => 30,
+    ).result.commandId!;
+    const later = applyOperation(
+      db,
+      operation({ stationId: archived, text: '虚构散场确认', ackDeadline: 200 }, 'later'),
+      owner,
+      () => 30,
+    ).result.commandId!;
+    const events = removeStation(db, owner, activityId, archived, 100);
+    expect(events.map(({ type }) => type)).toEqual(['command.expired', 'station.removed']);
+    expect(events[0].payload).toMatchObject({ stationId: archived, commandId: due });
+    expect(removeStation(db, owner, activityId, archived, 101)).toEqual([]);
+    const tasks = snapshot(db, activityId, owner, []).tasks;
+    expect(tasks.find((t) => t.id === due && t.stationId === archived)?.state).toBe('EXPIRED');
+    expect(tasks.find((t) => t.id === due && t.stationId === active)?.state).toBe('PENDING');
+    expect(expirePending(db, 250, activityId).map((e) => e.payload.stationId)).toEqual([active]);
+    expect(snapshot(db, activityId, owner, []).tasks.find((t) => t.id === later)?.state).toBe('PENDING');
   });
 
   it('共享接单期限下仅未确认目标过期，已确认目标仍可完成', () => {

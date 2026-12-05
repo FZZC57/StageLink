@@ -9,6 +9,8 @@ const deriveKey = promisify(scrypt);
 const token = () => randomBytes(32).toString('base64url');
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 export const digest = (value: string) => sha256(value).toString('hex');
+export const invalidInvitation = () =>
+  new DomainError('INVALID_INVITE', '链接已失效或已使用，请向负责人获取新链接', 403);
 
 async function prepareAccount(input: unknown, requiredCode?: string) {
   const parsed = registerSchema.safeParse(input);
@@ -106,7 +108,7 @@ function availableInvitation(db: Store, tokenHash: string, now: number) {
             m.id AS memberId,m.name,m.has_joined AS hasJoined
      FROM invites i JOIN station_members m ON m.id=i.member_id AND m.station_id=i.station_id
      JOIN stations s ON s.id=i.station_id JOIN activities a ON a.id=s.activity_id
-     WHERE i.token_hash=? AND i.expires_at>? AND m.replaced_at IS NULL AND s.removed_at IS NULL`,
+     WHERE i.token_hash=? AND i.expires_at>? AND m.replaced_at IS NULL AND m.retired_at IS NULL AND s.removed_at IS NULL`,
     tokenHash, now,
   );
 }
@@ -148,8 +150,7 @@ export function join(
   return db.write(() => {
     const tokenHash = digest(invitation);
     const invite = availableInvitation(db, tokenHash, now);
-    if (!invite)
-      throw new DomainError('INVALID_INVITE', '链接已失效或已使用，请向负责人获取新链接', 403);
+    if (!invite) throw invalidInvitation();
     const memberName = name?.trim() || invite.name;
     if (memberName.length > 80) throw new DomainError('INVALID_INPUT', '姓名不能超过 80 个字符');
     if (invite.hasJoined && memberName !== invite.name)

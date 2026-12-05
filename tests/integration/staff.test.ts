@@ -47,6 +47,42 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     return response.headers.get('set-cookie')!.split(';')[0];
   }
 
+  it('同一网络下无效链接被限流后，一整批有效邀请仍可集中入场', async () => {
+    const { path } = await room();
+    const { invitations } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations', { count: 100 }, service.owner,
+    );
+    for (let index = 0; index < 20; index++) {
+      expect((await service.http('/api/join', { token: 'unknown' })).status).toBe(403);
+    }
+    expect((await service.http('/api/join', { token: 'unknown' })).status).toBe(429);
+    const members = await Promise.all(invitations.map((invite) =>
+      service.json<Session>('/api/join', { token: token(invite), name: '虚构成员' }, ''),
+    ));
+    expect(new Set(members.map((member) => member.actorId))).toEqual(
+      new Set(invitations.map((invite) => invite.memberId)),
+    );
+  });
+
+  it('补发邀请连续输错称呼只限制本人链接，窗口结束后可重新加入', async () => {
+    const { path } = await room();
+    const { invitations: [first, other] } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations', { count: 2 }, service.owner,
+    );
+    await join(first, '虚构小何');
+    const renewed = await service.json<Invitation>(
+      path + '/invitations/' + first.memberId + '/renew', {}, service.owner,
+    );
+    const recover = (name: string) => service.http('/api/join', { token: token(renewed), name });
+    for (let index = 0; index < 20; index++) {
+      expect((await recover('虚构错误称呼')).status).toBe(409);
+    }
+    expect((await recover('虚构小何')).status).toBe(429);
+    await join(other, '虚构小林');
+    service.at(service.now() + 60000);
+    expect((await recover('虚构小何')).status).toBe(200);
+  });
+
   it('负责人复盘导出保留换班前的回执和已解决困难', async () => {
     const { activity, station, path, owner } = await room();
     const {

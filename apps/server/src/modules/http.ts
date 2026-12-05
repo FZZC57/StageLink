@@ -12,12 +12,14 @@ import {
 import { DomainError, forbidden, unauthorized } from '../domain/errors.js';
 import { lookupOutcome } from '../domain/commands.js';
 import { recapCsv } from './recap.js';
+import { removeStation } from './station-removal.js';
 import type { Config } from '../config.js';
 import type { Store } from '../persistence/store.js';
 import type { Hub } from '../realtime/hub.js';
 import {
   digest,
   findSession,
+  invalidInvitation,
   join,
   login,
   previewInvitation,
@@ -25,13 +27,12 @@ import {
   resolveSession,
   revokeSessions,
 } from './auth.js';
-import { createInvitations, renewInvitation, replaceMember, withdrawInvitation } from './staff.js';
+import { createInvitations, renewInvitation, replaceMember, retireMember, withdrawInvitation } from './staff.js';
 import {
   createActivity,
   createStation,
   listActivities,
   listEvents,
-  removeStation,
   requireActivity,
   requireManager,
   requireStation,
@@ -97,8 +98,8 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     path: '/',
   };
   const attempts = new Map<string, { end: number; count: number }>();
-  function limit(ip: string, action: string, maximum = 20) {
-    const key = action + ':' + ip;
+  function limit(subject: string, action: string, maximum = 20) {
+    const key = action + ':' + subject;
     const time = now();
     let bucket = attempts.get(key);
     if (!bucket || bucket.end <= time) {
@@ -108,6 +109,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       attempts.set(key, bucket);
     }
     if (++bucket.count > maximum) throw new DomainError('RATE_LIMITED', '尝试次数过多，请稍后重试', 429);
+    return key;
   }
   function existingCredentials(req: FastifyRequest, role: Session['role'], time: number) {
     return [sessionCookies[role], legacyCookie].flatMap((name) => {
@@ -184,9 +186,20 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
     return previewInvitation(db, token, time, current?.hash ?? null);
   });
   app.post('/api/join', async (req, reply) => {
-    limit(req.ip, 'join');
-    const { token, name, expectedActorId } = readBody(joinSchema, req.body);
     const time = now();
+    const input = joinSchema.safeParse(req.body);
+    if (!input.success) {
+      limit(req.ip, 'join-invalid');
+      throw new DomainError('INVALID_INPUT', '输入的字段或长度有误');
+    }
+    const { token, name, expectedActorId } = input.data;
+    const tokenHash = digest(token);
+    if (!db.one('SELECT 1 FROM invites WHERE token_hash=? AND expires_at>?', tokenHash, time)) {
+      limit(req.ip, 'join-invalid');
+      throw invalidInvitation();
+    }
+    // 同一出口的不同成员分别使用自己的邀请；同一份邀请连续试错仍有上限。
+    const inviteLimit = limit(tokenHash, 'join-invite');
     const previous = existingCredentials(req, 'station', time);
     if (expectedActorId !== undefined && expectedActorId !== (previous[0]?.session.actorId ?? null))
       throw new DomainError('STATION_SESSION_CHANGED', '浏览器的岗位身份已变化，请核对后再加入。', 409);
@@ -199,6 +212,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       previous.map(({ hash }) => hash),
     );
     const member = establish(reply, joined.secret, previous);
+    attempts.delete(inviteLimit);
     hub.publish([joined.event]);
     return member;
   });
@@ -281,7 +295,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
   });
   app.post<{ Params: StationParams }>('/api/activities/:id/stations/:sid/invitations', async (req) => {
     authorizeInvitations(req);
-    const { count } = readBody(staffInvitationInputSchema, req.body);
+    const { count, requestId } = readBody(staffInvitationInputSchema, req.body);
     const time = now();
     const created = createInvitations(
       db,
@@ -290,6 +304,7 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       count,
       time,
       time + config.inviteTtlMs,
+      requestId,
     );
     hub.publish(created.events);
     return { invitations: created.invitations.map(invitationView) };
@@ -321,6 +336,17 @@ export function registerHttp(app: FastifyInstance, hub: Hub, config: Config, now
       hub.invalidateSessions();
       hub.publish(replaced.events);
       return invitationView(replaced.invitation);
+    },
+  );
+  app.post<{ Params: StationParams & { memberId: string } }>(
+    '/api/activities/:id/stations/:sid/invitations/:memberId/retire',
+    async (req, reply) => {
+      authorizeInvitations(req);
+      const { id, sid, memberId } = req.params;
+      const { events } = retireMember(db, id, sid, memberId, now());
+      hub.invalidateSessions();
+      hub.publish(events);
+      return reply.code(204).send();
     },
   );
   app.post<{ Params: StationParams & { memberId: string } }>(

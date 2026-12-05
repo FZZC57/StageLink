@@ -125,6 +125,55 @@ it('群发遇到无效目标时不留下指令、目标或事件，重试仍返�
   }
 });
 
+it('旧库只校正归档时已经逾期的待确认目标，保留原日志并按升级时间另记校正', () => {
+  const previousFile = join(directory, 'archive-v9.sqlite');
+  const previous = new Database(previousFile);
+  try {
+    for (const sql of migrations.slice(0, 9)) previous.exec(sql);
+    previous.pragma('user_version = 9');
+    previous.exec(`
+      INSERT INTO users VALUES('owner','虚构负责人','fixture');
+      INSERT INTO activities VALUES('a','owner','虚构值守演练','','','','',1);
+      INSERT INTO stations VALUES('archived','a','虚构签到岗','','NOT_READY','',40);
+      INSERT INTO stations VALUES('active','a','虚构引导岗','','NOT_READY','',NULL);
+      INSERT INTO commands VALUES('before','a','虚构限时核对',39,1),('exact','a','虚构定点核对',40,1),
+        ('later','a','虚构散场核对',41,1),('no-deadline','a','虚构补充',NULL,1),
+        ('cancel','a','虚构已撤任务',30,1);
+      INSERT INTO command_targets(activity_id,command_id,station_id,status)
+        SELECT 'a',c.id,s.id,'PENDING' FROM commands c CROSS JOIN stations s;
+      INSERT INTO command_revisions VALUES('cancel','虚构演练调整',NULL);
+      INSERT INTO cancelled_targets VALUES('cancel','archived');
+      INSERT INTO events VALUES('removed','a',1,'archived','station.removed',40,
+        '{"stationId":"archived","summary":"虚构归档"}');
+    `);
+  } finally {
+    previous.close();
+  }
+  db.close();
+  const upgradedAt = Date.now();
+  db = new Store(previousFile);
+  const result = snapshot(db, 'a', owner, []);
+  const expired = result.tasks.filter((t) => t.state === 'EXPIRED');
+  expect(expired.map((t) => [t.stationId, t.id]).sort()).toEqual([
+    ['archived', 'before'],
+    ['archived', 'exact'],
+  ]);
+  expect(result.tasks.filter((t) => t.stationId === 'active').every((t) => t.state === 'PENDING'))
+    .toBe(true);
+  expect(result.tasks.find((t) => t.stationId === 'archived' && t.id === 'cancel')?.state)
+    .toBe('CANCELLED');
+  expect(result.events.map(({ seq, type }) => [seq, type])).toEqual([
+    [3, 'command.expiryCorrected'],
+    [2, 'command.expiryCorrected'],
+    [1, 'station.removed'],
+  ]);
+  expect(result.events[1].serverTime).toBeGreaterThanOrEqual(upgradedAt);
+  expect(result.events[2].serverTime).toBe(40);
+  db.close();
+  db = new Store(previousFile);
+  expect(snapshot(db, 'a', owner, []).throughSeq).toBe(3);
+});
+
 it('旧库升级后保留单岗回执及原请求结果，仍可继续完成', () => {
   const previousFile = join(directory, 'v1.sqlite');
   const previous = new Database(previousFile);

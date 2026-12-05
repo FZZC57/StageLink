@@ -1,18 +1,24 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Snapshot, Station } from '@stagelink/contracts';
-import { MAX_STAFF_INVITATIONS } from '@stagelink/contracts';
-import { api, errorMessage } from '../api';
+import { MAX_STAFF_INVITATIONS, staffInvitationInputSchema } from '@stagelink/contracts';
+import { api, ApiError, errorMessage, newRequestId } from '../api';
 import { FormFeedback } from '../components/FormFeedback';
 import { attendanceLabel, dateTime } from '../components/format';
 import { InvitationLink, type Invite } from './InvitationLink';
 
 type StaffMember = Snapshot['staff'][number];
-type MemberAction = 'renew' | 'withdraw' | 'replace';
+type MemberAction = 'renew' | 'withdraw' | 'replace' | 'retire';
+const memberActionLabels = {
+  withdraw: { confirm: '确认撤回', cancel: '保留名额' },
+  replace: { confirm: '确认更换成员', cancel: '取消更换' },
+  retire: { confirm: '确认移出成员', cancel: '保留成员' },
+};
 
 const INVITATION_COLLAPSE_THRESHOLD = 3;
 
 function StationInvitations({
+  managerId,
   activityId,
   station,
   members,
@@ -20,6 +26,7 @@ function StationInvitations({
   serverTime,
   onRemoved,
 }: {
+  managerId: string;
   activityId: string;
   station: Station;
   members: StaffMember[];
@@ -27,14 +34,25 @@ function StationInvitations({
   serverTime: number | null;
   onRemoved: (name: string) => void;
 }) {
-  const [count, setCount] = useState('1');
+  const storageKey = ['stagelink', 'unverified-invitations', managerId, activityId, station.id].join(':');
+  const [batch, setBatch] = useState<{ count: number; requestId: string } | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      if (stored) return staffInvitationInputSchema.required().parse(JSON.parse(stored));
+    } catch {
+      // 不将损坏的旧缓存当成待执行请求。
+    }
+    return null;
+  });
+  const sendingBatch = useRef(false);
+  const [count, setCount] = useState(String(batch?.count ?? 1));
   const [invitations, setInvitations] = useState<Record<string, Invite>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [listMode, setListMode] = useState<'auto' | 'open' | 'closed'>('auto');
   const [confirmRemoval, setConfirmRemoval] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     memberId: string;
-    action: 'withdraw' | 'replace';
+    action: Exclude<MemberAction, 'renew'>;
   } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -62,14 +80,35 @@ function StationInvitations({
     setConfirmation(null);
   }
 
+  function forgetBatch(requestId: string) {
+    setBatch((current) => current?.requestId === requestId ? null : current);
+    try {
+      // 离开再进入本页后，旧组件的响应可能晚于下一批的提交。
+      const stored = sessionStorage.getItem(storageKey);
+      if (stored && JSON.parse(stored)?.requestId === requestId) sessionStorage.removeItem(storageKey);
+    } catch {
+      // 限制存储的浏览器仍可核实本页内的邀请。
+    }
+  }
+
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sendingBatch.current) return;
+    const operation = batch ?? { count: Number(count), requestId: newRequestId() };
+    let savedForRefresh = true;
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(operation));
+    } catch {
+      savedForRefresh = false;
+    }
+    sendingBatch.current = true;
+    setBatch(operation);
     setConfirmation(null);
     setPending('batch');
     setError('');
     setNotice('');
     try {
-      const response = await api<{ invitations: Invite[] }>(base, { count: Number(count) });
+      const response = await api<{ invitations: Invite[] }>(base, operation);
       setInvitations((saved) => ({
         ...saved,
         ...Object.fromEntries(response.invitations.map((invite) => [invite.memberId, invite])),
@@ -78,10 +117,20 @@ function StationInvitations({
       if (response.invitations.length > INVITATION_COLLAPSE_THRESHOLD) {
         setListMode('auto');
       }
-      setNotice('已新增 ' + response.invitations.length + ' 份成员邀请，请逐人分发。');
+      forgetBatch(operation.requestId);
+      setNotice(batch
+        ? '已核实原批次，共生成 ' + operation.count + ' 份邀请，目前仍有效 ' + response.invitations.length + ' 份。'
+        : '已新增 ' + response.invitations.length + ' 份成员邀请，请逐人分发。');
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (cause instanceof ApiError && (cause.status === 400 || cause.code === 'REQUEST_CONFLICT')) {
+        forgetBatch(operation.requestId);
+        setError(errorMessage(cause));
+      } else {
+        const message = cause instanceof ApiError ? errorMessage(cause) : '尚未收到邀请结果';
+        setError(message + (savedForRefresh ? '，请重试原批次。' : '，请保留当前页面并重试原批次。'));
+      }
     } finally {
+      sendingBatch.current = false;
       setPending(null);
     }
   }
@@ -104,6 +153,8 @@ function StationInvitations({
         setNotice('已换下「' + member.name + '」。请将新邀请发给接替的成员。');
       } else if (action === 'withdraw') {
         setNotice('已撤回「' + member.name + '」的名额。');
+      } else if (action === 'retire') {
+        setNotice('已将「' + member.name + '」移出岗位，应到人数减少 1 人。');
       } else {
         setNotice(
           member.hasJoined
@@ -175,11 +226,11 @@ function StationInvitations({
             required
             value={count}
             onChange={(event) => setCount(event.target.value)}
-            disabled={blocked || pending !== null}
+            disabled={blocked || pending !== null || batch !== null}
           />
         </label>
         <button className="secondary" disabled={blocked || pending !== null}>
-          {pending === 'batch' ? '正在生成…' : '生成人员邀请'}
+          {pending === 'batch' ? '正在处理…' : batch ? '重试原批次' : '生成人员邀请'}
         </button>
       </form>
       {members.length === 0 ? (
@@ -243,9 +294,9 @@ function StationInvitations({
                   ? member.inviteVersion !== invite.inviteVersion
                   : member.inviteExpiresAt !== invite.expiresAt);
               const unclaimed = member.hasJoined === false && member.arrivedAt === null;
-              const action = unclaimed ? 'withdraw' : 'replace';
               const canManage = unclaimed || member.hasJoined === true;
-              const confirming = confirmation?.memberId === member.id && confirmation.action === action;
+              const action = confirmation?.memberId === member.id ? confirmation.action : null;
+              const confirming = action === 'withdraw' ? unclaimed : member.hasJoined && action !== null;
               const expired = isExpired(member);
               return (
                 <li key={member.id} data-member-id={member.id}>
@@ -280,16 +331,27 @@ function StationInvitations({
                       <button
                         className="text-button"
                         disabled={blocked || pending !== null}
-                        onClick={() => setConfirmation({ memberId: member.id, action })}
+                        onClick={() => setConfirmation({ memberId: member.id, action: unclaimed ? 'withdraw' : 'replace' })}
                       >
                         {unclaimed ? '撤回名额' : '更换成员'}
                       </button>
                     )}
+                    {member.hasJoined && !confirming && (
+                      <button
+                        className="text-button remove-station"
+                        disabled={blocked || pending !== null}
+                        onClick={() => setConfirmation({ memberId: member.id, action: 'retire' })}
+                      >
+                        移出成员
+                      </button>
+                    )}
                   </div>
-                  {canManage && confirming && (
+                  {canManage && confirming && action && (
                     <div>
-                      {unclaimed ? (
+                      {action === 'withdraw' ? (
                         <p>撤回「{member.name}」后，加入链接立即失效，岗位应到人数减少 1 人。</p>
+                      ) : action === 'retire' ? (
+                        <p>移出「{member.name}」后，岗位应到人数减少 1 人。该成员将退出岗位和对讲，已有到岗和回执记录保留。</p>
                       ) : (
                         <p>
                           更换后，「{member.name}」会立即退出岗位，原到岗和回执记录保留。
@@ -302,14 +364,14 @@ function StationInvitations({
                           disabled={blocked || pending !== null}
                           onClick={() => updateMember(member, action)}
                         >
-                          {unclaimed ? '确认撤回' : '确认更换成员'}
+                          {memberActionLabels[action].confirm}
                         </button>
                         <button
                           className="text-button"
                           disabled={pending !== null}
                           onClick={() => setConfirmation(null)}
                         >
-                          {unclaimed ? '保留名额' : '取消更换'}
+                          {memberActionLabels[action].cancel}
                         </button>
                       </div>
                     </div>
@@ -342,10 +404,12 @@ function StationInvitations({
 }
 
 export function Stations({
+  managerId,
   snapshot,
   blocked,
   getServerTime,
 }: {
+  managerId: string;
   snapshot: Snapshot;
   blocked: boolean;
   getServerTime: () => number | null;
@@ -402,7 +466,8 @@ export function Stations({
         {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
         {snapshot.stations.map((station) => (
           <StationInvitations
-            key={station.id}
+            key={managerId + '/' + station.id}
+            managerId={managerId}
             activityId={snapshot.activity.id}
             station={station}
             members={snapshot.staff.filter((member) => member.stationId === station.id)}

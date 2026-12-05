@@ -153,32 +153,6 @@ export function createStation(
   });
 }
 
-export function removeStation(
-  db: Store,
-  owner: Session,
-  activityId: string,
-  stationId: string,
-  now: number,
-) {
-  requireManager(owner);
-  return db.write(() => {
-    requireActivity(db, owner, activityId);
-    const station = db.one<{ name: string; removed_at: number | null }>(
-      'SELECT name,removed_at FROM stations WHERE activity_id=? AND id=?',
-      activityId,
-      stationId,
-    );
-    if (!station) throw forbidden();
-    if (station.removed_at !== null) return [];
-    db.run('UPDATE stations SET removed_at=? WHERE id=?', now, stationId);
-    db.run('DELETE FROM invites WHERE station_id=?', stationId);
-    db.run('DELETE FROM sessions WHERE station_id=?', stationId);
-    return [
-      recordEvent(db, activityId, stationId, 'station.removed', '删除岗位「' + station.name + '」', now),
-    ];
-  });
-}
-
 export function listEvents(
   db: Store,
   activityId: string,
@@ -223,7 +197,10 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        t.issue_note AS issueNote,c.created_at AS createdAt,
        t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
        CASE WHEN t.tracks_members=1 THEN (
-         SELECT json_group_array(CASE WHEN m.replaced_at IS NOT NULL
+         SELECT json_group_array(CASE WHEN m.retired_at IS NOT NULL
+           THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,
+                            'memberName',m.name,'retired',json('true'))
+           WHEN m.replaced_at IS NOT NULL
            THEN json_object('memberId',r.member_id,'acknowledgedAt',r.acknowledged_at,
                             'memberName',m.name,'replaced',json('true'))
            WHEN s.removed_at IS NOT NULL
@@ -259,7 +236,8 @@ export function snapshot(db: Store, activityId: string, session: Session, online
        i.public_version AS inviteVersion
        FROM station_members m JOIN stations s ON s.id=m.station_id
        LEFT JOIN invites i ON i.member_id=m.id
-       WHERE s.activity_id=? AND s.removed_at IS NULL AND m.replaced_at IS NULL AND (? IS NULL OR m.station_id=?)
+       WHERE s.activity_id=? AND s.removed_at IS NULL AND m.replaced_at IS NULL AND m.retired_at IS NULL
+         AND (? IS NULL OR m.station_id=?)
        ORDER BY m.invited_at,m.rowid`,
         activityId,
         session.stationId,

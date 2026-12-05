@@ -13,7 +13,8 @@ export function recapCsv(db: Store, activityId: string) {
     SELECT id,activity_id,name,removed_at,rowid AS station_order FROM stations WHERE activity_id=?
   ), attendance AS (
     SELECT station_id, count(*) AS invited, count(arrived_at) AS arrived
-    FROM station_members WHERE station_id IN (SELECT id FROM activity_stations) AND replaced_at IS NULL
+    FROM station_members WHERE station_id IN (SELECT id FROM activity_stations)
+      AND replaced_at IS NULL AND retired_at IS NULL
     GROUP BY station_id
   )
   SELECT s.name AS station, CASE WHEN s.removed_at IS NULL THEN '在用' ELSE '已删除' END AS station_status,
@@ -23,7 +24,8 @@ export function recapCsv(db: Store, activityId: string) {
       WHEN t.status='BLOCKED' THEN '执行受阻' WHEN t.status='EXPIRED' THEN '已过期' END AS state,
     strftime('%Y-%m-%dT%H:%M:%fZ',t.acknowledged_at/1000.0,'unixepoch') AS acknowledged,
     strftime('%Y-%m-%dT%H:%M:%fZ',t.completed_at/1000.0,'unixepoch') AS completed,
-    m.name AS member,CASE WHEN m.replaced_at IS NOT NULL THEN '已换下' END AS former,
+    m.name AS member,CASE WHEN m.retired_at IS NOT NULL THEN '已移出'
+      WHEN m.replaced_at IS NOT NULL THEN '已换下' END AS former,
     strftime('%Y-%m-%dT%H:%M:%fZ',r.acknowledged_at/1000.0,'unixepoch') AS receipt,
     difficulties.notes,rev.reason,rev.replacement_id,s.id AS station_id
   FROM activity_stations s LEFT JOIN attendance a ON a.station_id=s.id

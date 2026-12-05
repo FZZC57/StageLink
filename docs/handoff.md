@@ -5,7 +5,7 @@
 | 模块 | 从哪里开始阅读 | 下一项可验收的工作 |
 | --- | --- | --- |
 | A 网页、需求与使用手册 | apps/web/src/App.tsx → features/Access、Activities、Room、Stations、Tasks、Records。realtime/connection 把连接状态和提交结果送给页面。 | 用真机验证扫码、软键盘、锁屏恢复和弱网提示；记录设备/版本和复现步骤，补一条对应浏览器测试及说明。完成条件为核心操作可触控且始终能辨别人工回执状态。 |
-| B 业务、权限与数据 | apps/server/src/modules/http.ts → auth.ts / activities.ts；domain/commands.ts → persistence/store.ts、schema.ts。 | 设计取消或异常报告的合法转换、事务与幂等结果；补迁移和受控时钟测试。跨活动和重复请求用例继续通过，旧库可升级。 |
+| B 业务、权限与数据 | apps/server/src/modules/http.ts → auth.ts / activities.ts；domain/commands.ts → persistence/store.ts、schema.ts。 | 演示同一指令在两个岗位分别完成和受阻，负责人替代仍在执行的目标。核对原回执、取消原因与新指令，再导出复盘表。 |
 | C 通信、部署与故障验证 | packages/contracts/src/index.ts → server/src/realtime/hub.ts → web/src/realtime/connection.ts，再读 tests/integration 和 deploy。 | 采集多设备的推送、重连、后台恢复数据。若引入增量流，写清授权游标和过期回退，验证漏推送后状态集合等同于服务端新快照。 |
 
 **可用于答辩的三段操作。** A 用两个不同活动配置同一个界面，在手机视口完成岗位操作。B 展示截止时刻和幂等冲突测试，并解释为什么业务事件、请求结果、目标状态一起提交。C 保持两个标签页在线，断开一个，在协议快照中查看在线集合，核对浏览器重连后的到岗与回执名单。说清 TCP 和 WebSocket 底层由运行时/库提供，现场消息语义、授权、状态恢复由工程实现。

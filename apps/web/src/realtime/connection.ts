@@ -1,6 +1,6 @@
 import { clientMessageSchema, resultSchema, serverMessageSchema } from '@stagelink/contracts';
 import type { Operation, OperationResult, Session, Snapshot } from '@stagelink/contracts';
-import { api, ApiError } from '../api';
+import { api, ApiError, newRequestId } from '../api';
 import { dateTime } from '../components/format';
 
 type Phase = 'connecting' | 'syncing' | 'live' | 'offline' | 'unauthorized' | 'forbidden';
@@ -28,16 +28,6 @@ export const phaseLabel: Record<Phase, string> = {
   unauthorized: '会话已失效',
   forbidden: '无法访问此活动',
 };
-
-function requestId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join(
-    '-',
-  );
-}
 
 function actionLabel(operation: Operation) {
   if (operation.type === 'publish') return '发布「' + operation.payload.text + '」';
@@ -275,7 +265,7 @@ export class RoomConnection {
     const parsed = clientMessageSchema.safeParse({
       ...input,
       protocolVersion: 1,
-      requestId: requestId(),
+      requestId: newRequestId(),
       activityId: this.activityId,
     });
     if (!parsed.success || !('requestId' in parsed.data)) {

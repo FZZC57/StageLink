@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import { Peer } from '../fixtures/peer.js';
 import { startService, type TestService } from '../fixtures/service.js';
 
 describe('虚构活动的岗位语音对讲', () => {
@@ -56,6 +57,34 @@ describe('虚构活动的岗位语音对讲', () => {
     return peer;
   }
 
+  it('成员移出后收回话筒，同岗成员收到退员事件并继续收听', async () => {
+    const activity = await service.activity('虚构赛场退员', '虚构测试');
+    const station = await service.station(activity.id, '虚构裁判岗');
+    const path = '/api/activities/' + activity.id + '/stations/' + station.id;
+    const firstCookie = await station.join();
+    const first = await service.json<{ actorId: string }>('/api/session', undefined, firstCookie);
+    const nextInvite = await service.json<{ url: string }>(path + '/invite', {}, service.owner);
+    const token = new URLSearchParams(new URL(nextInvite.url).hash.slice(1)).get('token');
+    const joined = await service.http('/api/join', { token, name: '虚构裁判乙' });
+    const nextCookie = joined.headers.get('set-cookie')!.split(';')[0];
+    const colleague = await open(activity.id, station.id, 'station', nextCookie);
+    const speaker = await open(activity.id, station.id, 'station', firstCookie);
+    const watcher = await Peer.connect(service, activity.id, nextCookie);
+    try {
+      speaker.control('talk');
+      await expect.poll(() => speaker.state?.selfSpeaking).toBe(true);
+      const closed = once(speaker.socket, 'close');
+      const removed = await service.http(path + '/invitations/' + first.actorId + '/retire', {}, service.owner);
+      expect(removed.status).toBe(204);
+      expect((await closed)[0]).toBe(1008);
+      await expect.poll(() => colleague.state).toMatchObject({ listeners: 1, speaker: null });
+      await watcher.wait((frame) => frame.event?.type === 'staff.retired');
+      expect((await watcher.snapshot()).staff).toHaveLength(1);
+    } finally {
+      await watcher.close();
+    }
+  });
+
   it('校验会话、来源、活动负责人及岗位归属', async () => {
     const first = await service.activity('虚构迎新', '测试');
     const second = await service.activity('虚构赛场', '测试');
@@ -108,9 +137,51 @@ describe('虚构活动的岗位语音对讲', () => {
     worker.socket.terminate();
     await expect.poll(() => owner.state).toMatchObject({ listeners: 1, speaker: null });
     owner.control('talk');
-    await expect.poll(() => owner.state?.selfSpeaking).toBe(true);
+    await expect.poll(() => owner.errors).toContain('请等其他成员加入后再发言。');
+    expect(owner.state?.selfSpeaking).toBe(false);
     expect(guide.state).toMatchObject({ listeners: 1, speaker: null });
     expect(guide.audio).toEqual([]);
+  });
+
+  it('同一人多开只计一人，保留其他听众的连接并在最后一位听众离开时停止讲话', async () => {
+    const activity = await service.activity('虚构多设备对讲', '测试');
+    const station = await service.station(activity.id, '虚构签到');
+    const owner = await open(activity.id, station.id, 'manager', service.owner);
+    const secondLogin = await service.http('/api/login', {
+      username: service.username,
+      password: service.password,
+    });
+    const ownerCookie = secondLogin.headers.get('set-cookie')!.split(';')[0];
+    const ownerTab = await open(activity.id, station.id, 'manager', ownerCookie);
+    expect(ownerTab.state?.listeners).toBe(1);
+    owner.control('talk');
+    await expect.poll(() => owner.errors).toContain('请等其他成员加入后再发言。');
+    expect(owner.state?.selfSpeaking).toBe(false);
+
+    const workerCookie = await station.join();
+    const worker = await open(activity.id, station.id, 'station', workerCookie);
+    const workerTab = await open(activity.id, station.id, 'station', workerCookie);
+    expect(workerTab.state?.listeners).toBe(2);
+    owner.control('talk');
+    await expect.poll(() => owner.state?.selfSpeaking).toBe(true);
+    ownerTab.control('release');
+    const audio = Buffer.alloc(1280, 0x33);
+    owner.socket.send(audio);
+    await expect.poll(() => [worker.audio, workerTab.audio]).toEqual([[audio], [audio]]);
+    expect(ownerTab.audio).toEqual([]);
+
+    workerTab.socket.close();
+    await once(workerTab.socket, 'close');
+    owner.socket.send(audio);
+    await expect.poll(() => worker.audio).toHaveLength(2);
+    expect(owner.state).toMatchObject({ listeners: 2, selfSpeaking: true });
+    worker.socket.close();
+    await expect.poll(() => owner.state).toMatchObject({
+      listeners: 1,
+      speaker: null,
+      selfSpeaking: false,
+    });
+    expect(ownerTab.audio).toEqual([]);
   });
 
   it.each(['退出', '被更换'])('成员%s后不能继续收听同岗音频', async (reason) => {

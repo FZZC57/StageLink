@@ -136,6 +136,7 @@ export class VoiceChannel {
     if (
       !audio ||
       socket?.readyState !== WebSocket.OPEN ||
+      this.view.listeners < 2 ||
       this.view.mic !== 'off' ||
       this.view.speaker !== null
     )

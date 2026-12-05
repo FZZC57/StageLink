@@ -168,7 +168,7 @@ export function Room({
       ) : manager && view === 'records' ? (
         <Records snapshot={snapshot} />
       ) : view === 'stations' && manager ? (
-        <Stations snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
+        <Stations managerId={session.actorId} snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
       ) : manager ? (
         <div className="columns operations-layout">
           <StationOverview snapshot={snapshot} onAddStation={() => setView('stations')} />

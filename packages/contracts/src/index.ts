@@ -49,7 +49,7 @@ export type InvitationPreview = {
 };
 export const MAX_STAFF_INVITATIONS = 100;
 export const staffInvitationInputSchema = z
-  .object({ count: z.number().int().min(1).max(MAX_STAFF_INVITATIONS) })
+  .object({ count: z.number().int().min(1).max(MAX_STAFF_INVITATIONS), requestId: z.string().uuid().optional() })
   .strict();
 
 export const activitySchema = activityInputSchema.extend({ id });
@@ -79,6 +79,7 @@ export const taskSchema = z.object({
         acknowledgedAt: timestamp.nullable(),
         memberName: z.string().optional(),
         replaced: z.literal(true).optional(),
+        retired: z.literal(true).optional(),
       }),
     )
     .nullable()

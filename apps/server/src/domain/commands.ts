@@ -29,7 +29,12 @@ function expire(db: Store, activityId: string, commandId: string, stationId: str
   );
 }
 
-export function expirePending(db: Store, now: number, activityId?: string, commandId?: string) {
+export function expirePending(
+  db: Store,
+  now: number,
+  activityId?: string,
+  scope: { commandId?: string; stationId?: string } = {},
+) {
   return db.write(() => {
     const due = db.all<{ id: string; activityId: string; stationId: string }>(
       `SELECT c.id,c.activity_id AS activityId,t.station_id AS stationId FROM command_targets t
@@ -38,12 +43,14 @@ export function expirePending(db: Store, now: number, activityId?: string, comma
        AND NOT EXISTS (
          SELECT 1 FROM cancelled_targets WHERE command_id=c.id AND station_id=t.station_id
        )
-       AND (? IS NULL OR c.activity_id=?) AND (? IS NULL OR c.id=?)`,
+       AND (? IS NULL OR c.activity_id=?) AND (? IS NULL OR c.id=?) AND (? IS NULL OR t.station_id=?)`,
       now,
       activityId ?? null,
       activityId ?? null,
-      commandId ?? null,
-      commandId ?? null,
+      scope.commandId ?? null,
+      scope.commandId ?? null,
+      scope.stationId ?? null,
+      scope.stationId ?? null,
     );
     return due.map((row) => expire(db, row.activityId, row.id, row.stationId, now));
   });
@@ -73,7 +80,7 @@ function publish(
     );
     db.run(
       `INSERT INTO command_member_receipts(command_id,station_id,member_id)
-       SELECT ?,station_id,id FROM station_members WHERE station_id=? AND replaced_at IS NULL`,
+       SELECT ?,station_id,id FROM station_members WHERE station_id=? AND replaced_at IS NULL AND retired_at IS NULL`,
       id,
       station.id,
     );
@@ -238,7 +245,7 @@ function change(
     requireManager(session);
     const { commandId, reason, replacement } = op.payload;
     // 截止瞬间按服务器时间结算，避免定时扫描前给逾期岗位再次发令。
-    events.push(...expirePending(db, now, op.activityId, commandId));
+    events.push(...expirePending(db, now, op.activityId, { commandId }));
     const targets = db.all<{ id: string; text: string }>(
       `SELECT t.station_id AS id,c.content AS text
       FROM command_targets t JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id

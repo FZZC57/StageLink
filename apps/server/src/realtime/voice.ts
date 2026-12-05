@@ -18,6 +18,7 @@ const maxSilenceMs = 3_000;
 
 interface Listener {
   socket: WebSocket;
+  participant: string;
   name: string;
   hash: string;
   expiresAt: number;
@@ -29,6 +30,10 @@ interface Channel {
   speaker: Listener | null;
   startedAt: number;
   lastAudio: number;
+}
+
+function participantCount(channel: Channel) {
+  return new Set(Array.from(channel.listeners, (peer) => peer.participant)).size;
 }
 
 export class VoiceRooms {
@@ -55,11 +60,11 @@ export class VoiceRooms {
     });
   }
 
-  private notify(channel: Channel) {
+  private notify(channel: Channel, listeners = participantCount(channel)) {
     for (const peer of channel.listeners) {
       const state: VoiceServerMessage = {
         type: 'state',
-        listeners: channel.listeners.size,
+        listeners,
         speaker: channel.speaker?.name ?? null,
         selfSpeaking: channel.speaker === peer,
       };
@@ -77,9 +82,10 @@ export class VoiceRooms {
 
   private leave(stationId: string, channel: Channel, peer: Listener) {
     if (!channel.listeners.delete(peer)) return;
-    if (channel.speaker === peer) channel.speaker = null;
-    if (channel.listeners.size === 0) this.channels.delete(stationId);
-    else this.notify(channel);
+    const remaining = participantCount(channel);
+    if (channel.speaker === peer || remaining < 2) channel.speaker = null;
+    if (remaining === 0) this.channels.delete(stationId);
+    else this.notify(channel, remaining);
   }
 
   private expireTurn(channel: Channel, time: number) {
@@ -165,7 +171,7 @@ export class VoiceRooms {
         if (channel.speaker !== peer) return;
         channel.lastAudio = time;
         for (const listener of channel.listeners) {
-          if (listener !== peer) this.send(listener, raw);
+          if (listener.participant !== peer.participant) this.send(listener, raw);
         }
         return;
       }
@@ -174,6 +180,8 @@ export class VoiceRooms {
         const message = voiceClientMessageSchema.parse(JSON.parse(raw.toString()));
         if (message.type === 'release') {
           if (channel.speaker === peer) this.endTurn(channel);
+        } else if (participantCount(channel) < 2) {
+          this.send(peer, JSON.stringify({ type: 'error', message: '请等其他成员加入后再发言。' }));
         } else if (channel.speaker && channel.speaker !== peer) {
           this.send(peer, JSON.stringify({ type: 'error', message: '有人正在发言，请稍后再试。' }));
         } else if (!channel.speaker) {
@@ -225,6 +233,7 @@ export class VoiceRooms {
                 )?.name ?? '岗位成员');
           this.connect(req.query.stationId!, {
             socket,
+            participant: session.role + ':' + session.actorId,
             hash,
             name,
             expiresAt: lease.expiresAt,

@@ -80,12 +80,13 @@ function MemberReceipts({ task, members }: { task: Task; members: Map<string, St
   if (!task.memberReceipts) return <p className="muted">此历史指令未记录个人回执。</p>;
   if (!task.memberReceipts.length) return <p className="muted">这条指令没有应回执成员。</p>;
   const pending = task.memberReceipts.filter(
-    (receipt) => receipt.acknowledgedAt === null && !receipt.replaced,
+    (receipt) => receipt.acknowledgedAt === null && !receipt.replaced && !receipt.retired,
   );
   const confirmed = task.memberReceipts.filter((receipt) => receipt.acknowledgedAt !== null);
-  const replacedPending = task.memberReceipts.filter(
-    (receipt) => receipt.acknowledgedAt === null && receipt.replaced,
-  );
+  const formerGroups = [
+    { label: '换下前未回执', receipts: task.memberReceipts.filter((r) => r.acknowledgedAt === null && r.replaced) },
+    { label: '移出前未回执', receipts: task.memberReceipts.filter((r) => r.acknowledgedAt === null && r.retired) },
+  ];
   return (
     <div className="member-receipts">
       <div>
@@ -108,28 +109,29 @@ function MemberReceipts({ task, members }: { task: Task; members: Map<string, St
         <strong>已回执 {confirmed.length} 人</strong>
         {confirmed.length > 0 && (
           <ul aria-label="已回执人员">
-            {confirmed.map(({ memberId, memberName, replaced, acknowledgedAt }) => (
+            {confirmed.map(({ memberId, memberName, replaced, retired, acknowledgedAt }) => (
               <li key={memberId} data-member-id={memberId}>
                 {memberName || members.get(memberId)?.name || '岗位成员'}
                 {replaced && <span className="receipt-note"> · 已换下</span>}
+                {retired && <span className="receipt-note"> · 已移出</span>}
                 <span className="receipt-note"> · {dateTime(acknowledgedAt)}</span>
               </li>
             ))}
           </ul>
         )}
       </div>
-      {replacedPending.length > 0 && (
-        <div>
-          <strong>换下前未回执 {replacedPending.length} 人</strong>
-          <ul aria-label="换下前未回执人员">
-            {replacedPending.map(({ memberId, memberName }) => (
+      {formerGroups.filter((group) => group.receipts.length).map(({ label, receipts }) => (
+        <div key={label}>
+          <strong>{label} {receipts.length} 人</strong>
+          <ul aria-label={label + '人员'}>
+            {receipts.map(({ memberId, memberName }) => (
               <li key={memberId} data-member-id={memberId}>
                 {memberName || '原岗位成员'}
               </li>
             ))}
           </ul>
         </div>
-      )}
+      ))}
     </div>
   );
 }

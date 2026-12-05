@@ -140,4 +140,31 @@ export const migrations = [
   );
   CREATE TABLE cancelled_targets(command_id TEXT NOT NULL, station_id TEXT NOT NULL,
     PRIMARY KEY(command_id,station_id), FOREIGN KEY(command_id,station_id) REFERENCES command_targets(command_id,station_id));`,
+  `ALTER TABLE station_members ADD COLUMN retired_at INTEGER
+    CHECK(retired_at IS NULL OR replaced_at IS NULL);`,
+  `CREATE TABLE invitation_batches (
+    station_id TEXT NOT NULL REFERENCES stations(id), request_hash TEXT NOT NULL,
+    member_count INTEGER NOT NULL, salt TEXT NOT NULL,
+    PRIMARY KEY(station_id, request_hash)
+  );`,
+  `-- 旧版本可能在截止后、扫描前归档岗位。只修正历史时间足以判定的目标。
+  CREATE TEMP TABLE archived_expiries AS
+    SELECT t.activity_id,t.command_id,t.station_id,c.content,
+      a.seq + row_number() OVER (PARTITION BY a.id ORDER BY s.removed_at,c.id,s.id) AS seq
+    FROM command_targets t JOIN commands c ON c.id=t.command_id
+    JOIN stations s ON s.id=t.station_id JOIN activities a ON a.id=t.activity_id
+    WHERE t.status='PENDING' AND c.ack_deadline<=s.removed_at
+      AND NOT EXISTS (SELECT 1 FROM cancelled_targets x WHERE x.command_id=c.id AND x.station_id=s.id);
+  UPDATE command_targets SET status='EXPIRED'
+    WHERE (command_id,station_id) IN (SELECT command_id,station_id FROM archived_expiries);
+  -- 事件记在本次校正的实际时间，保留原有事件和时间线。
+  INSERT INTO events(event_id,activity_id,seq,station_id,type,server_time,payload)
+    SELECT lower(hex(randomblob(16))),activity_id,seq,station_id,'command.expiryCorrected',
+      CAST(round(unixepoch('subsec')*1000) AS INTEGER),
+      json_object('stationId',station_id,'commandId',command_id,'summary','历史校正：归档时已逾期 · ' || content)
+    FROM archived_expiries;
+  UPDATE activities SET seq=corrected.last_seq FROM
+    (SELECT activity_id,max(seq) AS last_seq FROM archived_expiries GROUP BY activity_id) corrected
+    WHERE activities.id=corrected.activity_id;
+  DROP TABLE archived_expiries;`,
 ];
