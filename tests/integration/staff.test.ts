@@ -47,6 +47,70 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     return response.headers.get('set-cookie')!.split(';')[0];
   }
 
+  it('负责人复盘导出保留换班前的回执和已解决困难', async () => {
+    const { activity, station, path, owner } = await room();
+    const {
+      invitations: [invite],
+    } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations',
+      { count: 1 },
+      service.owner,
+    );
+    const cookie = await join(invite, '＠虚构老陈');
+    const worker = await open(activity.id, cookie);
+    const { commandId } = await owner.submit(
+      owner.message('publish', { stationId: station.id, text: '虚构,"入口"' }),
+    );
+    for (const type of ['ack', 'reportIssue', 'resume', 'complete'] as const) {
+      expect(
+        (
+          await worker.submit(
+            worker.message(type, { commandId, ...(type === 'reportIssue' && { note: '虚构缺桌椅' }) }),
+          )
+        ).ok,
+      ).toBe(true);
+    }
+    const url = '/api/activities/' + activity.id + '/recap.csv';
+    expect((await service.http(url)).status).toBe(401);
+    expect((await service.http(url, undefined, cookie)).status).toBe(403);
+    const otherManager = await service.http('/api/register', {
+      username: '虚构其他负责人',
+      password: service.password,
+    });
+    const otherCookie = otherManager.headers.get('set-cookie')!.split(';')[0];
+    expect((await service.http(url, undefined, otherCookie)).status).toBe(403);
+    expect(
+      (await service.http(path + '/invitations/' + invite.memberId + '/replace', {}, service.owner))
+        .status,
+    ).toBe(200);
+    expect((await service.http(path + '/remove', {}, service.owner)).status).toBe(204);
+    const successor = await service.station(activity.id, '虚构签到岗');
+    const successorPath = '/api/activities/' + activity.id + '/stations/' + successor.id;
+    expect((await service.http(successorPath + '/remove', {}, service.owner)).status).toBe(204);
+    const other = await service.activity('虚构其他活动', '课程测试');
+    await service.station(other.id, '虚构未参与岗位');
+    const response = await service.http(url, undefined, service.owner);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const csv = await response.text();
+    expect(csv).not.toContain('虚构未参与岗位');
+    const rows = csv.trimEnd().split('\r\n');
+    const original = rows.find((row) => row.endsWith('"' + station.id + '"'));
+    const recreated = rows.find((row) => row.endsWith('"' + successor.id + '"'));
+    expect(recreated).toContain('"虚构签到岗","已删除"');
+    for (const field of [
+      '"虚构签到岗","已删除"',
+      '"1","0"',
+      '虚构,""入口""',
+      `"'＠虚构老陈"`,
+      '已换下',
+      '已完成',
+      '虚构缺桌椅',
+      new Date(service.now()).toISOString(),
+    ])
+      expect(original).toContain(field);
+  });
+
   it('同岗两人同时确认和完成，各自收到成功结果，岗位只记首次回执', async () => {
     const { activity, station, path, owner } = await room();
     const { invitations } = await service.json<{ invitations: Invitation[] }>(
@@ -306,10 +370,12 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     );
     const originalReceipt = { memberId: first.memberId, memberName: '虚构小林', replaced: true };
     expect(view.tasks.find((task) => task.id === commandId)?.memberReceipts).toContainEqual({
-      ...originalReceipt, acknowledgedAt,
+      ...originalReceipt,
+      acknowledgedAt,
     });
     expect(view.tasks.find((task) => task.id === beforeShift.commandId)?.memberReceipts).toContainEqual({
-      ...originalReceipt, acknowledgedAt: null,
+      ...originalReceipt,
+      acknowledgedAt: null,
     });
     const next = await open(activity.id, await join(invite, '虚构小周'));
     const nextView = await next.snapshot();
@@ -321,14 +387,19 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     await service.restart();
     const restored = await (await open(activity.id, service.owner)).snapshot();
     expect(restored.attendance).toEqual([{ stationId: station.id, invitedCount: 2, arrivedCount: 1 }]);
-    const latestReceipts = restored.tasks.find((task) => task.id === afterShift.commandId)?.memberReceipts;
+    const latestReceipts = restored.tasks.find(
+      (task) => task.id === afterShift.commandId,
+    )?.memberReceipts;
     expect(latestReceipts).toHaveLength(2);
-    expect(latestReceipts).toEqual(expect.arrayContaining([
-      { memberId: invite.memberId, acknowledgedAt: service.now() },
-      { memberId: colleague.memberId, acknowledgedAt: null },
-    ]));
+    expect(latestReceipts).toEqual(
+      expect.arrayContaining([
+        { memberId: invite.memberId, acknowledgedAt: service.now() },
+        { memberId: colleague.memberId, acknowledgedAt: null },
+      ]),
+    );
     expect(restored.tasks.find((task) => task.id === commandId)?.memberReceipts).toContainEqual({
-      ...originalReceipt, acknowledgedAt,
+      ...originalReceipt,
+      acknowledgedAt,
     });
   });
 
@@ -390,11 +461,15 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
       [path + '/invitations/' + invitation.memberId + '/renew', {}, otherCookie, service.origin],
       [
         path + '/invitations/' + invitation.memberId + '/replace',
-        {}, service.owner, 'https://unrelated.example',
+        {},
+        service.owner,
+        'https://unrelated.example',
       ],
       [
         `/api/activities/${otherActivity.id}/stations/${station.id}/invitations/${invitation.memberId}/replace`,
-        {}, service.owner, service.origin,
+        {},
+        service.owner,
+        service.origin,
       ],
       [
         '/api/activities/' +

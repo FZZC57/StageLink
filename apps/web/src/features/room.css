@@ -116,6 +116,27 @@
 .operations-layout .station-overview:only-child {
   grid-column: 1 / -1;
 }
+.command-tools {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+.revision-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.revision-panel form {
+  margin-top: 16px;
+}
+.revision-panel fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
 .deadline-hint {
   display: flex;
   align-items: baseline;

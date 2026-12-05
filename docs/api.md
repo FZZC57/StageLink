@@ -23,6 +23,7 @@
 | GET /api/activities/:id/snapshot | 活动会话 | 200 授权视图与 throughSeq |
 | GET /api/activities/:id/requests/:requestId | 当前会话，只能核实自己在此活动提交的现场操作 | 200 原始 result；没有该请求时返回 404 REQUEST_NOT_FOUND |
 | GET /api/activities/:id/records?beforeSeq=N | 活动会话；游标可省 | 200 事件数组，按 seq 倒序，最多 100 条；下一页传最后一条的 seq |
+| GET /api/activities/:id/recap.csv?role=manager | 该活动的负责人 | 200，下载 UTF-8 CSV。按岗位列出到岗人数、指令进度、个人回执、困难记录和改令信息。包含已删除岗位的历史，时间列使用 UTC |
 
 负责人会话的 activityId 和 stationId 均为空；工作人员会话仍使用 `role:station`，但 `actorId` 为具体成员 ID，`stationId` 为所属岗位。工作人员无权创建活动或邀请他人，读取快照和记录时按岗位过滤，核实操作结果则按成员身份隔离。密码采用加盐 scrypt 派生；服务器只持久化会话及邀请令牌的摘要。每份完整邀请链接只交给一个人，同岗多位成员加入时不会互相注销会话。省略 name 时保留成员原有称呼，新建未加入成员使用「待加入人员 N」作为占位名称。
 

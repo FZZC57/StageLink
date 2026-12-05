@@ -62,6 +62,69 @@ describe('多岗位发令的事务与幂等', () => {
     return { protocolVersion: 1, type, requestId, activityId, payload: { commandId } };
   }
 
+  it('改令保留完成岗，替代指令重新接单，重复请求不重复发令', () => {
+    const id = applyOperation(db, operation({ stationIds, text: '东门签到' }), owner, () => 30).result
+      .commandId!;
+    applyOperation(db, receipt('ack', id, 'ack'), worker(stationIds[0]), () => 31);
+    applyOperation(db, receipt('complete', id, 'done'), worker(stationIds[0]), () => 32);
+    const revise: Operation = {
+      protocolVersion: 1,
+      type: 'revise',
+      activityId,
+      requestId: 'rev',
+      payload: { commandId: id, reason: '场地更换', replacement: '西门签到' },
+    };
+    const denied = applyOperation(db, revise, worker(stationIds[1]), () => 32);
+    expect(denied.result).toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    expect(denied.events).toEqual([]);
+    const next = applyOperation(db, revise, owner, () => 33).result;
+    expect(next.ok).toBe(true);
+    expect(applyOperation(db, revise, owner, () => 34).result).toEqual(next);
+    const tasks = snapshot(db, activityId, owner, []).tasks;
+    expect(tasks.filter((t) => t.id === next.commandId).map((t) => t.state)).toEqual([
+      'PENDING',
+      'PENDING',
+    ]);
+    expect(tasks.filter((t) => t.id === id && t.state === 'CANCELLED')).toHaveLength(2);
+    expect(tasks.find((t) => t.id === id && t.stationId === stationIds[0])?.state).toBe('COMPLETED');
+    expect(
+      applyOperation(db, receipt('ack', id, 'late'), worker(stationIds[1]), () => 35).result.ok,
+    ).toBe(false);
+  });
+
+  it('截止时改令仅替代已接单的岗位，其余岗位保持逾期并只看本岗记录', () => {
+    const original = applyOperation(
+      db,
+      operation({ stationIds, text: '虚构入口准备', ackDeadline: 40 }),
+      owner,
+      () => 30,
+    ).result.commandId!;
+    applyOperation(db, receipt('ack', original, 'on-time'), worker(stationIds[0]), () => 39);
+    const revise: Operation = {
+      protocolVersion: 1,
+      type: 'revise',
+      activityId,
+      requestId: 'at-deadline',
+      payload: { commandId: original, reason: '入口调整', replacement: '虚构西门引导' },
+    };
+    const changed = applyOperation(db, revise, owner, () => 40);
+    expect(changed.result.ok).toBe(true);
+    expect(changed.events.filter((e) => e.type === 'command.expired')).toHaveLength(2);
+    const active = snapshot(db, activityId, worker(stationIds[0]), []).tasks;
+    expect(active.find((t) => t.id === original)?.state).toBe('CANCELLED');
+    expect(active.find((t) => t.id === changed.result.commandId)?.state).toBe('PENDING');
+    for (const station of stationIds.slice(1)) {
+      const tasks = snapshot(db, activityId, worker(station), []).tasks;
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({
+        id: original, state: 'EXPIRED', cancelReason: null, replacementText: null,
+      });
+      expect(applyOperation(db, receipt('ack', original, 'late'), worker(station), () => 41).result.code)
+        .toBe('EXPIRED');
+    }
+    expect(applyOperation(db, revise, owner, () => 42)).toEqual({ result: changed.result, events: [] });
+  });
+
   function count(table: string) {
     return db.one<{ n: number }>('SELECT count(*) AS n FROM ' + table)!.n;
   }

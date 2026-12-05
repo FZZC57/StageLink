@@ -218,7 +218,9 @@ export function snapshot(db: Store, activityId: string, session: Session, online
     const receiptOwner = session.role === 'station' ? session.actorId : null;
     const rows = db.all<Omit<Task, 'memberReceipts'> & { memberReceipts: string | null }>(
       `SELECT c.id,t.station_id AS stationId,c.content AS text,c.ack_deadline AS ackDeadline,
-       t.status AS state,t.issue_note AS issueNote,c.created_at AS createdAt,
+       CASE WHEN cancelled.command_id IS NOT NULL THEN 'CANCELLED' ELSE t.status END AS state,
+       rev.reason AS cancelReason,newer.content AS replacementText,older.content AS originalText,
+       t.issue_note AS issueNote,c.created_at AS createdAt,
        t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
        CASE WHEN t.tracks_members=1 THEN (
          SELECT json_group_array(CASE WHEN m.replaced_at IS NOT NULL
@@ -232,6 +234,11 @@ export function snapshot(db: Store, activityId: string, session: Session, online
            AND (? IS NULL OR r.member_id=?)
        ) END AS memberReceipts
        FROM commands c JOIN command_targets t ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
+       LEFT JOIN cancelled_targets cancelled ON cancelled.command_id=c.id AND cancelled.station_id=t.station_id
+       LEFT JOIN command_revisions rev ON rev.command_id=cancelled.command_id
+       LEFT JOIN commands newer ON newer.id=rev.replacement_id
+       LEFT JOIN command_revisions prev ON prev.replacement_id=c.id
+       LEFT JOIN commands older ON older.id=prev.command_id
        WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC,t.station_id`,
       receiptOwner,
       receiptOwner,

@@ -15,6 +15,7 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 | 客户端 type | payload | 操作人、结果 |
 | --- | --- | --- |
 | publish | stationId 或 stationIds（二选一）、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建一条指令及所有目标，返回一个 commandId |
+| revise | commandId、reason（1–300 字符）、可选 replacement（1–1000 字符） | 负责人取消原指令中仍在执行的岗位目标。仅取消时返回原编号。提供替代内容时，在同一事务中向这些岗位发布新指令并返回新编号 |
 | arrive | `{}` | 「已准备，确认到岗」，保存本人的首次到岗时间，保留当前共享岗位情况 |
 | ready | readiness，可选 note | 显式上报岗位情况。READY 同时登记操作者本人首次到岗；ISSUE 和 NOT_READY 保留已有到岗记录 |
 | ack | commandId | 本岗位接单；当前操作者属于本指令收件名单时，同时登记其个人回执。岗位已接单后其余收件人仍可确认 |
@@ -44,6 +45,8 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 发布指令时，网页把所选的本地日期和时刻换算为 Unix 毫秒，精确到所选分钟的 00 秒。网页用快照帧的 `serverTime` 估算服务器当前时间，提前提示已到期的输入。服务端在处理发布请求时校验 `ackDeadline > now`，未指定截止时间时跳过此项。连接到省略 `serverTime` 的旧服务时，由服务端校验是否到期。
 
 `snapshot.tasks` 每行对应一个 `(任务 id, stationId)`。`ack` 和 `complete` 的目标岗位由会话确定。不同岗位的状态、接单时间和完成时间独立。
+
+改令只作用于在用岗位的待确认、已确认和执行受阻目标。服务端按处理时刻先判定接单是否过期。受影响的原目标显示 `CANCELLED` 并保留原有回执和取消原因。替代指令按改令时的在册成员重新收集回执。已完成、已过期或已归档岗位的原结果仍可查阅。使用同一个请求编号重试改令时，返回首次处理的结果。
 
 岗位首次接单写入 `command.acknowledged`；同岗其他收件人随后确认时写入 `command.memberAcknowledged`，更新该人的回执并推送快照。重复确认保留其首次时间，岗位任务只完成一次。
 

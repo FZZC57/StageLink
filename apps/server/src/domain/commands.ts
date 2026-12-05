@@ -29,16 +29,21 @@ function expire(db: Store, activityId: string, commandId: string, stationId: str
   );
 }
 
-export function expirePending(db: Store, now: number, activityId?: string) {
+export function expirePending(db: Store, now: number, activityId?: string, commandId?: string) {
   return db.write(() => {
     const due = db.all<{ id: string; activityId: string; stationId: string }>(
       `SELECT c.id,c.activity_id AS activityId,t.station_id AS stationId FROM command_targets t
        JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
        WHERE s.removed_at IS NULL AND t.status='PENDING' AND c.ack_deadline<=?
-       AND (? IS NULL OR c.activity_id=?)`,
+       AND NOT EXISTS (
+         SELECT 1 FROM cancelled_targets WHERE command_id=c.id AND station_id=t.station_id
+       )
+       AND (? IS NULL OR c.activity_id=?) AND (? IS NULL OR c.id=?)`,
       now,
       activityId ?? null,
       activityId ?? null,
+      commandId ?? null,
+      commandId ?? null,
     );
     return due.map((row) => expire(db, row.activityId, row.id, row.stationId, now));
   });
@@ -125,15 +130,19 @@ function recordReceipt(
   const target = db.one<
     Pick<Task, 'state' | 'issueNote' | 'ackDeadline' | 'text' | 'acknowledgedAt' | 'completedAt'>
   >(
-    `SELECT t.status AS state,t.issue_note AS issueNote,t.acknowledged_at AS acknowledgedAt,
+    `SELECT CASE WHEN cancelled.command_id IS NULL THEN t.status ELSE 'CANCELLED' END AS state,
+     t.issue_note AS issueNote,t.acknowledged_at AS acknowledgedAt,
      t.completed_at AS completedAt,c.ack_deadline AS ackDeadline,c.content AS text
      FROM command_targets t JOIN commands c ON c.id=t.command_id
+     LEFT JOIN cancelled_targets cancelled ON cancelled.command_id=t.command_id AND cancelled.station_id=t.station_id
      WHERE t.activity_id=? AND t.command_id=? AND t.station_id=?`,
     op.activityId,
     commandId,
     station.id,
   );
   if (!target) throw forbidden();
+  if (target.state === 'CANCELLED')
+    return { ok: false, code: 'CANCELLED', message: '原指令已取消' };
   if (target.state === 'PENDING' && target.ackDeadline !== null && now >= target.ackDeadline) {
     events.push(expire(db, op.activityId, commandId, station.id, now));
     target.state = 'EXPIRED';
@@ -225,6 +234,53 @@ function change(
   now: number,
   events: BusinessEvent[],
 ): Outcome {
+  if (op.type === 'revise') {
+    requireManager(session);
+    const { commandId, reason, replacement } = op.payload;
+    // 截止瞬间按服务器时间结算，避免定时扫描前给逾期岗位再次发令。
+    events.push(...expirePending(db, now, op.activityId, commandId));
+    const targets = db.all<{ id: string; text: string }>(
+      `SELECT t.station_id AS id,c.content AS text
+      FROM command_targets t JOIN commands c ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
+      WHERE t.command_id=? AND c.activity_id=? AND s.removed_at IS NULL
+      AND t.status IN ('PENDING','ACKNOWLEDGED','BLOCKED')
+      AND NOT EXISTS (SELECT 1 FROM command_revisions WHERE command_id=c.id)`,
+      commandId,
+      op.activityId,
+    );
+    if (!targets.length) throw new DomainError('INVALID_STATE', '没有可取消的执行中岗位', 409);
+    const next = replacement
+      ? publish(
+          db,
+          {
+            ...op,
+            type: 'publish',
+            payload: {
+              stationIds: targets.map((t) => t.id),
+              text: replacement,
+            },
+          },
+          now,
+          events,
+        ).commandId
+      : null;
+    db.run('INSERT INTO command_revisions VALUES(?,?,?)', commandId, reason, next ?? null);
+    for (const target of targets)
+      db.run('INSERT INTO cancelled_targets VALUES(?,?)', commandId, target.id);
+    for (const target of targets)
+      events.push(
+        recordEvent(
+          db,
+          op.activityId,
+          target.id,
+          'command.cancelled',
+          '取消「' + target.text + '」 · ' + reason + (replacement ? ' · 新指令：' + replacement : ''),
+          now,
+          commandId,
+        ),
+      );
+    return { ok: true, commandId: next ?? commandId };
+  }
   if (op.type === 'publish') {
     requireManager(session);
     return publish(db, op, now, events);
