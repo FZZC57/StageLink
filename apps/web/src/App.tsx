@@ -164,14 +164,14 @@ export function App() {
                     {activeSession.username}
                   </strong>
                 )}
-                <span>{role === 'manager' ? '活动负责人' : '岗位人员'}</span>
+                <span>{role === 'manager' ? '活动负责人' : '现场工作人员'}</span>
               </div>
               <button className="text-button" onClick={logout} disabled={leaving}>
                 {leaving ? '退出中…' : '退出'}
               </button>
             </div>
           ) : (
-            <span className="product-name">校园活动工作台</span>
+            <span className="product-name">活动执行协同台</span>
           )}
         </div>
       </header>

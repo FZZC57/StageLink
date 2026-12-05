@@ -11,7 +11,7 @@ import type { Store } from '../persistence/store.js';
 import { applyOperation, expirePending } from '../domain/commands.js';
 import { DomainError, forbidden } from '../domain/errors.js';
 import { resolveSession } from '../modules/auth.js';
-import { requireActivity, snapshot } from '../modules/activities.js';
+import { commandVisibleToMemberSql, requireActivity, snapshot } from '../modules/activities.js';
 import { VoiceRooms } from './voice.js';
 
 interface Peer {
@@ -94,11 +94,14 @@ export class Hub {
   publish(events: BusinessEvent[]) {
     if (!events.length) return;
     for (const peer of this.peers) {
-      const visible = events.filter(
-        (event) =>
-          event.activityId === peer.activityId &&
-          (peer.session.role === 'manager' || peer.session.stationId === event.payload.stationId),
-      );
+      const visible = events.filter((event) => {
+        if (event.activityId !== peer.activityId) return false;
+        if (peer.session.role === 'manager') return true;
+        if (peer.session.stationId !== event.payload.stationId) return false;
+        return !event.payload.commandId || Boolean(this.db.one(
+          'SELECT 1 WHERE ' + commandVisibleToMemberSql('?'), event.payload.commandId, peer.session.actorId,
+        ));
+      });
       if (!visible.length || !this.active(peer)) continue;
       for (const event of visible) this.send(peer, { type: 'event', event });
       this.refresh(peer);

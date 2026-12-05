@@ -44,7 +44,7 @@ export const joinSchema = invitationTokenSchema.extend({
 export type InvitationPreview = {
   current: { actorId: string; memberName: string; stationName: string } | null;
   invitation:
-    | { state: 'available'; activityName: string; stationName: string }
+    | { state: 'available'; activityName: string; stationName: string; purpose?: 'join' | 'recover' }
     | { state: 'current' | 'unavailable' };
 };
 export const MAX_STAFF_INVITATIONS = 100;
@@ -58,14 +58,19 @@ export const stationSchema = stationInputSchema.extend({
   activityId: id,
   readiness: readinessSchema,
   note: z.string(),
+  issueReportedBy: z.string().nullable().optional(),
+  issueReportedAt: timestamp.nullable().optional(),
 });
 export const taskSchema = z.object({
   id,
   stationId: id,
+  audience: z.literal('members').optional(),
   text: z.string(),
   ackDeadline: timestamp.nullable(),
   state: taskStateSchema,
   issueNote: z.string().default(''),
+  issueReportedBy: z.string().nullable().optional(),
+  issueReportedAt: timestamp.nullable().optional(),
   cancelReason: z.string().nullable().optional(),
   replacementText: z.string().nullable().optional(),
   originalText: z.string().nullable().optional(),
@@ -120,6 +125,11 @@ const publish = envelope
     type: z.literal('publish'),
     payload: z.union([
       z.object({ ...publishFields, stationId: id }).strict(),
+      z.object({
+        ...publishFields,
+        memberIds: z.array(id).min(1).max(MAX_COMMAND_TARGETS)
+          .refine((ids) => new Set(ids).size === ids.length, '目标人员不能重复'),
+      }).strict(),
       z
         .object({
           ...publishFields,
@@ -227,12 +237,22 @@ export type OperationResult = z.infer<typeof resultSchema>;
 
 export const VOICE_SAMPLE_RATE = 16_000;
 export const VOICE_FRAME_SAMPLES = 640;
-export const voiceClientMessageSchema = z.object({ type: z.enum(['talk', 'release']) }).strict();
+export const voiceClientMessageSchema = z.union([
+  z.object({ type: z.enum(['talk', 'release']), callId: z.string().uuid().optional() }).strict(),
+  z.object({ type: z.literal('invite'), participant: z.string().min(1).max(160) }).strict(),
+  z.object({ type: z.enum(['accept', 'end']), callId: z.string().uuid() }).strict(),
+]);
 export const voiceStateSchema = z.object({
   type: z.literal('state'),
   listeners: z.number().int().positive(),
   speaker: z.string().nullable(),
   selfSpeaking: z.boolean(),
+  contacts: z.array(z.object({ participant: z.string(), name: z.string() })).optional(),
+  call: z.object({
+    id: z.string(),
+    name: z.string(),
+    phase: z.enum(['outgoing', 'incoming', 'active']),
+  }).nullable().optional(),
 });
 export const voiceServerMessageSchema = z.discriminatedUnion('type', [
   voiceStateSchema,

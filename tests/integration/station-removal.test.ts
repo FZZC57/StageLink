@@ -8,6 +8,7 @@ it('删除岗位会关闭原会话和对讲，保留历史回执，同名新岗�
   const service = await startService();
   try {
     const activity = await service.activity('虚构校园跑', '课程测试');
+    // 旧活动可有按参赛身份命名的岗位；归档时仍应保留其原名和回执。
     const station = await service.station(activity.id, '虚构运动员');
     const other = await service.station(activity.id, '虚构裁判');
     const base = '/api/activities/' + activity.id + '/stations/' + station.id;

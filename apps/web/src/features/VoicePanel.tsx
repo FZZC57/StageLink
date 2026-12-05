@@ -30,6 +30,9 @@ function ChannelControls({
     [activityId, station.id, role],
   );
   const view = useSyncExternalStore(channel.subscribe, channel.read);
+  const [target, setTarget] = useState('');
+  const contact = view.contacts?.find((item) => item.participant === target);
+  const call = view.call;
   useLayoutEffect(() => {
     if (!expanded && channel.read().mic !== 'off') channel.release();
   }, [channel, expanded]);
@@ -63,9 +66,10 @@ function ChannelControls({
           <strong>{station.name}</strong> ·{' '}
           {view.phase === 'joining'
             ? '正在连接'
-            : view.speaker
-              ? view.speaker + ' 正在讲话'
-              : '正在收听'}
+            : call?.phase === 'incoming' ? call.name + ' 邀请单独对讲'
+            : call?.phase === 'outgoing' ? '正在呼叫' + call.name
+            : call?.phase === 'active' ? '与' + call.name + ' 单独对讲'
+            : view.speaker ? view.speaker + ' 正在讲话' : '正在收听'}
         </span>
         <div className="button-row">
           <button className="text-button" onClick={openVoice}>
@@ -84,17 +88,20 @@ function ChannelControls({
     <section className="panel voice-panel">
       <h2>岗位对讲</h2>
       {children}
+      {!call && <p className="muted">同一岗位的听众共享频道，一次一人讲话。</p>}
       {view.phase === 'joined' && (
         <div className="voice-status" role="status">
-          <span>频道内 {view.listeners} 人</span>
+          <span>{call?.phase === 'active' ? '单独对讲 · ' + call.name : '频道内 ' + view.listeners + ' 人'}</span>
           <strong>
-            {view.mic === 'on'
+            {call?.phase === 'incoming' ? call.name + ' 邀请你单独对讲'
+              : call?.phase === 'outgoing' ? '等待' + call.name + '接听'
+              : view.mic === 'on'
               ? '你正在讲话'
               : view.speaker
                 ? view.speaker + ' 正在讲话'
                 : view.listeners === 1
                   ? '正在等其他成员加入'
-                  : '频道空闲'}
+                  : call?.phase === 'active' ? '只有你们两人能收听' : '频道空闲'}
           </strong>
         </div>
       )}
@@ -105,7 +112,10 @@ function ChannelControls({
           </button>
         ) : (
           <>
-            {view.phase === 'joined' &&
+            {call?.phase === 'incoming' && (
+              <button className="primary" onClick={() => channel.answer('accept')}>接听</button>
+            )}
+            {view.phase === 'joined' && (!call || call.phase === 'active') &&
               (view.mic === 'off' ? (
                 <button
                   className="primary"
@@ -119,10 +129,35 @@ function ChannelControls({
                   {view.mic === 'on' ? '结束讲话' : '取消讲话'}
                 </button>
               ))}
+            {call && (
+              <button className="secondary" onClick={() => channel.answer('end')}>
+                {call.phase === 'active' ? '结束单独对讲' : call.phase === 'incoming' ? '拒绝' : '取消呼叫'}
+              </button>
+            )}
             {leaveButton}
           </>
         )}
       </div>
+      {view.phase === 'joined' && !call && view.contacts && (
+        <details className="voice-direct">
+          <summary>单独呼叫</summary>
+          {view.contacts.length > 0 ? (
+            <div>
+              <label>
+                同频道联系人
+                <select value={contact?.participant ?? ''} onChange={(event) => setTarget(event.target.value)}>
+                  <option value="">选择一人</option>
+                  {view.contacts.map((person) => (
+                    <option key={person.participant} value={person.participant}>{person.name}</option>
+                  ))}
+                </select>
+              </label>
+              <button className="secondary" disabled={!contact || view.mic !== 'off'}
+                onClick={() => contact && channel.invite(contact.participant)}>发起呼叫</button>
+            </div>
+          ) : <p className="muted">等待同事加入本岗频道并空闲后，即可单独呼叫。</p>}
+        </details>
+      )}
       {view.phase === 'joining' && <p role="status">正在连接频道…</p>}
       {view.mic === 'opening' && <p role="status">正在启用麦克风，请在浏览器中允许访问。</p>}
       {view.mic === 'asking' && <p role="status">正在申请讲话…</p>}

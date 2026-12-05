@@ -176,7 +176,7 @@ export function Activities({ enter }: { enter: (id: string, setup?: boolean) => 
             <div className="activity-empty">
               <span className="calendar-mark" aria-hidden="true" />
               <h2>还没有活动</h2>
-              <p>创建活动后，就可以设置岗位并邀请组员。</p>
+              <p>创建活动后，按现场分工设置岗位，再邀请工作人员。</p>
               <button className="primary" onClick={toggleForm}>
                 <span className="activity-plus" aria-hidden="true">
                   +

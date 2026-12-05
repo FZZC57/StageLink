@@ -134,7 +134,10 @@ export function previewInvitation(
     if (invite.memberId === current?.actorId) return { current, invitation: { state: 'current' } };
     return {
       current,
-      invitation: { state: 'available', activityName: invite.activityName, stationName: invite.stationName },
+      invitation: {
+        state: 'available', activityName: invite.activityName, stationName: invite.stationName,
+        purpose: invite.hasJoined ? 'recover' : 'join',
+      },
     };
   });
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { StaffMember, Task } from '@stagelink/contracts';
-import { dateTime, taskLabel } from '../components/format';
+import { dateTime, issueReporterLabel, taskLabel } from '../components/format';
 import type { RoomConnection } from '../realtime/connection';
 
 type Operator = { id: string; blocked: boolean; send: RoomConnection['send'] };
@@ -140,10 +140,12 @@ export function TaskList({
   tasks,
   members,
   operator,
+  embedded = false,
 }: {
   tasks: Task[];
   members: StaffMember[];
   operator?: Operator;
+  embedded?: boolean;
 }) {
   const [filter, setFilter] = useState('all');
   const visible = tasks.filter((task) => filter === 'all' || task.state === filter);
@@ -151,7 +153,7 @@ export function TaskList({
   return (
     <section className={operator ? 'panel' : 'station-tasks'}>
       <div className="panel-heading">
-        {operator ? <h2>我的指令</h2> : <h3>指令与回执</h3>}
+        {operator ? <h2>我的指令</h2> : !embedded && <h3>指令与回执</h3>}
         {tasks.length > 0 && (
           <select
             className="compact"
@@ -189,6 +191,7 @@ export function TaskList({
                   </span>
                 </div>
                 <h3>{task.text}</h3>
+                {task.audience === 'members' && <small>指定人员指令 · 同岗收件人共享执行进度</small>}
                 {task.state === 'CANCELLED' && (
                   <p>
                     取消原因：{task.cancelReason}
@@ -199,7 +202,12 @@ export function TaskList({
                 {task.ackDeadline !== null && <small>接单截止 {dateTime(task.ackDeadline)}</small>}
                 {task.acknowledgedAt !== null && <small>岗位接单 {dateTime(task.acknowledgedAt)}</small>}
                 {task.completedAt !== null && <small>报告完成 {dateTime(task.completedAt)}</small>}
-                {task.state === 'BLOCKED' && <p className="task-issue">{task.issueNote}</p>}
+                {task.state === 'BLOCKED' && (
+                  <p className="task-issue">
+                    <span>{task.issueNote}</span>
+                    <small>{issueReporterLabel(task)}</small>
+                  </p>
+                )}
                 {operator ? (
                   <>
                     {mine && (

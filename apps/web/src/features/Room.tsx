@@ -70,6 +70,9 @@ export function Room({
                 .join(' · ')}
             </p>
           )}
+          {!manager && station?.description && (
+            <p className="station-duty">岗位职责：{station.description}</p>
+          )}
         </div>
         <span role="status" className={'connection ' + state.phase}>
           <i />
@@ -171,11 +174,17 @@ export function Room({
         <Stations managerId={session.actorId} snapshot={snapshot} blocked={blocked} getServerTime={connection.getServerTime} />
       ) : manager ? (
         <div className="columns operations-layout">
-          <StationOverview snapshot={snapshot} onAddStation={() => setView('stations')} />
+          <StationOverview
+            snapshot={snapshot}
+            live={state.phase === 'live'}
+            onAddStation={() => setView('stations')}
+          />
           {snapshot.stations.length > 0 && (
             <div className="command-tools">
               <Publish
                 stations={snapshot.stations}
+                staff={snapshot.staff}
+                tasks={snapshot.tasks}
                 blocked={blocked}
                 send={connection.send}
                 publishedId={state.successfulRequestId}
@@ -204,6 +213,7 @@ export function Room({
             <ReadinessForm
               key={station.id + station.readiness + station.note}
               station={station}
+              confirmArrivalOnReady={member?.arrivedAt === null}
               blocked={blocked}
               send={connection.send}
             />

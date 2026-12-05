@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { Session } from '@stagelink/contracts';
+import type { BusinessEvent, Session, Snapshot } from '@stagelink/contracts';
 import { Peer } from '../fixtures/peer.js';
 import { startService, type TestService } from '../fixtures/service.js';
 
@@ -46,6 +46,106 @@ describe('人员邀请与独立到岗的 HTTP/WebSocket 流程', () => {
     expect(response.status).toBe(200);
     return response.headers.get('set-cookie')!.split(';')[0];
   }
+
+  it('定向发令固定个人收件人，同岗未选人员不能读取、回执或完成，替代保持原范围', async () => {
+    const { activity, station, path, owner } = await room();
+    const { invitations: [a, b, c, unclaimed] } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations', { count: 4 }, service.owner,
+    );
+    const alpha = await open(activity.id, await join(a, '虚构甲'));
+    const beta = await open(activity.id, await join(b, '虚构乙'));
+    const otherCookie = await join(c, '虚构丙');
+    const other = await open(activity.id, otherCookie);
+    const otherActivity = await service.activity('虚构其他活动', '演练');
+    const outside = await service.station(otherActivity.id, '虚构外场岗');
+    const outsideCookie = await outside.join();
+    const outsideMember = await service.json<Session>('/api/session', undefined, outsideCookie);
+    const text = '虚构甲乙核对专用器材';
+    for (const invalid of [unclaimed.memberId, outsideMember.actorId]) {
+      const rejected = await owner.submit(owner.message('publish', { memberIds: [a.memberId, invalid], text }));
+      expect(rejected.code).toBe('INVALID_RECIPIENTS');
+    }
+    expect((await owner.snapshot()).tasks).toHaveLength(0);
+    const publish = owner.message('publish', { memberIds: [b.memberId, a.memberId], text });
+    const { commandId } = await owner.submit(publish);
+    expect(commandId).toEqual(expect.any(String));
+    expect(await owner.submit({ ...publish, payload: { text, memberIds: [a.memberId, b.memberId] } }))
+      .toMatchObject({ ok: true, commandId });
+    expect(await owner.submit({ ...publish, payload: { text, memberIds: [a.memberId] } }))
+      .toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    expect((await alpha.snapshot()).tasks[0]).toMatchObject({ id: commandId, audience: 'members' });
+    for (const type of ['ack', 'complete', 'resume', 'reportIssue']) {
+      const payload = type === 'reportIssue' ? { commandId, note: '虚构说明' } : { commandId };
+      expect(await other.submit(other.message(type, payload))).toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(await alpha.submit(alpha.message('ack', { commandId }))).toMatchObject({ ok: true });
+    expect((await owner.snapshot()).tasks[0].memberReceipts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ memberId: a.memberId, acknowledgedAt: expect.any(Number) }),
+      expect.objectContaining({ memberId: b.memberId, acknowledgedAt: null }),
+    ]));
+    expect(await beta.submit(beta.message('ack', { commandId }))).toMatchObject({ ok: true });
+    const replacement = '虚构验收改在西门';
+    const revised = await owner.submit(owner.message('revise', { commandId, reason: '虚构换场', replacement }));
+    expect(revised.ok).toBe(true);
+    const tasks = (await owner.snapshot()).tasks;
+    expect(tasks).toHaveLength(2);
+    expect(tasks.find((task) => task.id === revised.commandId)).toMatchObject({
+      stationId: station.id, audience: 'members', originalText: text,
+    });
+    expect(tasks.every((task) => task.memberReceipts?.length === 2)).toBe(true);
+    expect((await beta.snapshot()).tasks.map((task) => task.text)).toContain(replacement);
+    const base = '/api/activities/' + activity.id;
+    const view = await service.json<Snapshot>(base + '/snapshot', undefined, otherCookie);
+    const records = await service.json<BusinessEvent[]>(base + '/records', undefined, otherCookie);
+    expect(view.tasks).toEqual([]);
+    expect((await other.snapshot()).tasks).toEqual([]);
+    for (const hidden of [text, replacement]) {
+      expect(JSON.stringify([other.frames, view, records])).not.toContain(hidden);
+    }
+    const ordinary = await owner.submit(owner.message('publish', { stationId: station.id, text: '虚构全岗集合' }));
+    expect((await other.snapshot()).tasks.map((task) => task.id)).toEqual([ordinary.commandId]);
+  });
+
+  it('跨岗点名各岗分别完成，换班后的新人不继承原收件资格', async () => {
+    const { activity, station, path, owner } = await room();
+    const guide = await service.station(activity.id, '虚构引导岗');
+    const guideCookie = await guide.join();
+    const guideMember = await service.json<Session>('/api/session', undefined, guideCookie);
+    const guidePeer = await open(activity.id, guideCookie);
+    const { invitations: [first] } = await service.json<{ invitations: Invitation[] }>(
+      path + '/invitations', { count: 1 }, service.owner,
+    );
+    await join(first, '虚构小王');
+    const publication = await owner.submit(owner.message('publish', {
+      memberIds: [first.memberId, guideMember.actorId], text: '虚构两岗接应',
+    }));
+    expect(publication.ok).toBe(true);
+    const commandId = publication.commandId!;
+    const newcomer = await service.json<Invitation>(
+      path + '/invitations/' + first.memberId + '/replace', {}, service.owner,
+    );
+    const newCookie = await join(newcomer, '虚构新同事');
+    const substitute = await open(activity.id, newCookie);
+    const change = await owner.submit(owner.message('revise', {
+      commandId, reason: '虚构更新', replacement: '虚构调整接应时间',
+    }));
+    expect(change.ok).toBe(true);
+    const next = change.commandId!;
+    expect(await substitute.submit(substitute.message('ack', { commandId: next }))).toMatchObject({ code: 'FORBIDDEN' });
+    const tasks = (await owner.snapshot()).tasks;
+    expect(tasks.filter((t) => t.id === commandId)).toHaveLength(2);
+    expect(tasks.find((t) => t.id === commandId && t.stationId === station.id)?.memberReceipts)
+      .toEqual([expect.objectContaining({ memberId: first.memberId, replaced: true })]);
+    expect(tasks.filter((t) => t.id === next).map((t) => t.stationId)).toEqual([guide.id]);
+    expect(await guidePeer.submit(guidePeer.message('ack', { commandId: next }))).toMatchObject({ ok: true });
+    expect(await guidePeer.submit(guidePeer.message('complete', { commandId: next }))).toMatchObject({ ok: true });
+    await Promise.all(peers.map((peer) => peer.close()));
+    await service.restart();
+    const fresh = await open(activity.id, newCookie);
+    expect((await fresh.snapshot()).tasks).toEqual([]);
+    const completed = (await (await open(activity.id, guideCookie)).snapshot()).tasks.find((t) => t.id === next);
+    expect(completed).toMatchObject({ state: 'COMPLETED', audience: 'members' });
+  });
 
   it('同一网络下无效链接被限流后，一整批有效邀请仍可集中入场', async () => {
     const { path } = await room();

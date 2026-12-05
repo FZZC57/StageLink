@@ -167,4 +167,12 @@ export const migrations = [
     (SELECT activity_id,max(seq) AS last_seq FROM archived_expiries GROUP BY activity_id) corrected
     WHERE activities.id=corrected.activity_id;
   DROP TABLE archived_expiries;`,
+  `-- 记录问题发生时上报人的称呼；旧记录只有自由文本或岗位名，保留未知。
+  ALTER TABLE stations ADD COLUMN issue_reported_by TEXT;
+  ALTER TABLE stations ADD COLUMN issue_reported_at INTEGER;
+  ALTER TABLE command_targets ADD COLUMN issue_reported_by TEXT;
+  ALTER TABLE command_targets ADD COLUMN issue_reported_at INTEGER;`,
+  `CREATE TABLE member_addressed_commands (
+    command_id TEXT PRIMARY KEY NOT NULL REFERENCES commands(id)
+  );`,
 ];

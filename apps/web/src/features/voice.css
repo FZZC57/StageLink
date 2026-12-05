@@ -30,3 +30,18 @@
 .voice-monitor button {
   min-height: 44px;
 }
+.voice-direct summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.voice-direct > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-top: 12px;
+}
+.voice-direct label {
+  min-width: 0;
+  flex: 1 1 12rem;
+}

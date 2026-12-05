@@ -287,6 +287,8 @@ it.each(['困难回执', '人员到岗'])('从已有%s记录的 v2 数据库升�
         acknowledgedAt: 20,
         state: withStaff ? 'ACKNOWLEDGED' : 'BLOCKED',
         issueNote: withStaff ? '' : '虚构器材短缺',
+        issueReportedBy: null,
+        issueReportedAt: null,
       },
     ]);
     expect(view.staff).toMatchObject([

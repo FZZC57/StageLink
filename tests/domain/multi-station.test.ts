@@ -136,6 +136,10 @@ describe('多岗位发令的事务与幂等', () => {
     { stationIds: Array.from({ length: MAX_COMMAND_TARGETS + 1 }, (_, i) => 'station-' + i) },
     { stationIds: [''] },
     { stationIds: ['one'], stationId: 'one' },
+    { memberIds: [] },
+    { memberIds: ['same', 'same'] },
+    { memberIds: ['one'], stationId: 'station' },
+    { memberIds: Array.from({ length: MAX_COMMAND_TARGETS + 1 }, (_, i) => 'member-' + i) },
     {},
   ])('协议拒绝无效目标集合 %j', (targets) => {
     expect(() => operation({ ...targets, text: '请确认入口准备情况' })).toThrow();

@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import type { VoiceState } from '@stagelink/contracts';
 import { Peer } from '../fixtures/peer.js';
 import { startService, type TestService } from '../fixtures/service.js';
 
@@ -29,7 +30,7 @@ describe('虚构活动的岗位语音对讲', () => {
   ) {
     const url = new URL('/ws/voice', service.origin);
     url.protocol = 'ws:';
-    url.search = new URLSearchParams({ activityId, stationId, role }).toString();
+    url.search = new URLSearchParams({ activityId, stationId, role, calls: '1' }).toString();
     const socket = new WebSocket(url, { origin, headers: { cookie } });
     sockets.push(socket);
     const audio: Buffer[] = [];
@@ -38,9 +39,9 @@ describe('虚构活动的岗位语音对讲', () => {
       socket,
       audio,
       errors,
-      state: null as null | { listeners: number; speaker: string | null; selfSpeaking: boolean },
-      control(type: 'talk' | 'release') {
-        socket.send(JSON.stringify({ type }));
+      state: null as VoiceState | null,
+      control(type: 'talk' | 'release' | 'invite' | 'accept' | 'end', fields: { callId?: string; participant?: string } = {}) {
+        socket.send(JSON.stringify({ type, ...fields }));
       },
     };
     socket.on('message', (raw, binary) => {
@@ -56,6 +57,62 @@ describe('虚构活动的岗位语音对讲', () => {
     await expect.poll(() => peer.state).not.toBeNull();
     return peer;
   }
+
+  it('虚构岗位内应邀双人对讲与其余人的频道隔离，挂断后的旧发言请求不会转为广播', async () => {
+    const activity = await service.activity('虚构双人对讲', '测试');
+    const station = await service.station(activity.id, '虚构服务台');
+    const owner = await open(activity.id, station.id, 'manager', service.owner);
+    const first = await open(activity.id, station.id, 'station', await station.join());
+    async function colleague(name: string) {
+      const invite = await service.json<{ url: string }>(
+        '/api/activities/' + activity.id + '/stations/' + station.id + '/invite', {}, service.owner,
+      );
+      const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get('token');
+      const response = await service.http('/api/join', { token, name });
+      return open(activity.id, station.id, 'station', response.headers.get('set-cookie')!.split(';')[0]);
+    }
+    const second = await colleague('虚构同事乙');
+    const third = await colleague('虚构同事丙');
+    await expect.poll(() => first.state?.contacts?.length).toBe(3);
+    const target = first.state!.contacts!.find((p) => p.name === '虚构同事乙')!.participant;
+    first.control('invite', { participant: target });
+    await expect.poll(() => second.state?.call?.phase).toBe('incoming');
+    second.control('end', { callId: second.state!.call!.id });
+    await expect.poll(() => first.state?.call).toBeNull();
+
+    first.control('invite', { participant: target });
+    await expect.poll(() => second.state?.call?.phase).toBe('incoming');
+    const callId = second.state!.call!.id;
+    owner.control('accept', { callId });
+    first.control('talk');
+    await expect.poll(() => first.errors).toContain('请先处理当前对讲邀请。');
+    expect(first.state?.call?.phase).toBe('outgoing');
+    second.control('accept', { callId });
+    await expect.poll(() => first.state?.call?.phase).toBe('active');
+    await expect.poll(() => third.state?.listeners).toBe(2);
+    first.control('talk', { callId });
+    owner.control('talk');
+    await expect.poll(() => first.state?.selfSpeaking && owner.state?.selfSpeaking).toBe(true);
+    const privateAudio = Buffer.alloc(1280, 0x11);
+    const publicAudio = Buffer.alloc(1280, 0x22);
+    first.socket.send(privateAudio);
+    owner.socket.send(publicAudio);
+    await expect.poll(() => [second.audio, third.audio]).toEqual([[privateAudio], [publicAudio]]);
+    expect(first.audio).toEqual([]);
+    expect(owner.audio).toEqual([]);
+
+    second.socket.terminate();
+    await expect.poll(() => first.state?.call).toBeNull();
+    owner.control('release');
+    await expect.poll(() => first.state?.speaker).toBeNull();
+    first.control('talk', { callId });
+    first.socket.send(privateAudio);
+    // 同一连接的下个合法请求作为顺序屏障，确保旧请求和音频都已被服务端处理。
+    first.control('talk');
+    await expect.poll(() => first.state?.selfSpeaking).toBe(true);
+    first.socket.send(publicAudio);
+    await expect.poll(() => [owner.audio, third.audio]).toEqual([[publicAudio], [publicAudio, publicAudio]]);
+  });
 
   it('成员移出后收回话筒，同岗成员收到退员事件并继续收听', async () => {
     const activity = await service.activity('虚构赛场退员', '虚构测试');
@@ -83,6 +140,34 @@ describe('虚构活动的岗位语音对讲', () => {
     } finally {
       await watcher.close();
     }
+  });
+
+  it('同一虚构人员的收听页都能应邀，关掉一个页面仍可接听且只有接听页收到私聊音频', async () => {
+    const activity = await service.activity('虚构多页接听', '测试');
+    const station = await service.station(activity.id, '虚构签到岗');
+    const caller = await open(activity.id, station.id, 'manager', service.owner);
+    const cookie = await station.join();
+    const firstTab = await open(activity.id, station.id, 'station', cookie);
+    const answerTab = await open(activity.id, station.id, 'station', cookie);
+    const standby = await open(activity.id, station.id, 'station', cookie);
+    await expect.poll(() => caller.state?.contacts).toHaveLength(1);
+    caller.control('invite', { participant: caller.state!.contacts![0].participant });
+    await expect.poll(() => [firstTab, answerTab, standby].map((p) => p.state?.call?.phase))
+      .toEqual(['incoming', 'incoming', 'incoming']);
+    const callId = answerTab.state!.call!.id;
+    firstTab.socket.close();
+    await once(firstTab.socket, 'close');
+    answerTab.control('accept', { callId });
+    await expect.poll(() => caller.state?.call?.phase).toBe('active');
+    await expect.poll(() => standby.state?.call).toBeNull();
+    standby.control('accept', { callId });
+    caller.control('talk', { callId });
+    await expect.poll(() => caller.state?.selfSpeaking).toBe(true);
+    const audio = Buffer.alloc(1280, 0x55);
+    caller.socket.send(audio);
+    await expect.poll(() => answerTab.audio).toEqual([audio]);
+    expect(standby.audio).toEqual([]);
+    expect(standby.state?.speaker).toBeNull();
   });
 
   it('校验会话、来源、活动负责人及岗位归属', async () => {

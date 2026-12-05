@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { StaffMember, Station } from '@stagelink/contracts';
+import type { StaffMember, Station, Task } from '@stagelink/contracts';
 import { MAX_COMMAND_TARGETS } from '@stagelink/contracts';
 import type { RoomConnection } from '../realtime/connection';
-import { attendanceLabel, dateTime, localFields, parseLocalTime, readinessLabel } from '../components/format';
+import { attendanceLabel, dateTime, issueReporterLabel, localFields, parseLocalTime, readinessLabel } from '../components/format';
 import { DateTimeFields, type DateTimeValue } from '../components/DateTimeFields';
 import { FormFeedback } from '../components/FormFeedback';
+import { DispatchIssues } from './DispatchIssues';
 
 type SendAction = RoomConnection['send'];
 const deadlineFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -16,6 +17,8 @@ const deadlineFormat = new Intl.DateTimeFormat('zh-CN', {
 
 export function Publish({
   stations,
+  staff,
+  tasks,
   publishedId,
   getServerTime,
   deadlineFeedback,
@@ -24,6 +27,8 @@ export function Publish({
   send,
 }: {
   stations: Station[];
+  staff: StaffMember[];
+  tasks: Task[];
   publishedId: string | null;
   getServerTime: RoomConnection['getServerTime'];
   deadlineFeedback: string;
@@ -35,11 +40,18 @@ export function Publish({
   const [text, setText] = useState('');
   const [deadline, setDeadline] = useState<DateTimeValue>({ date: '', time: '' });
   const [deadlineError, setDeadlineError] = useState('');
-  const [multi, setMulti] = useState(false);
+  const [mode, setMode] = useState<'single' | 'multi' | 'members'>('single');
   const [singleSelection, setSingleSelection] = useState(stations[0]?.id ?? '');
   const [multiSelection, setStationIds] = useState<string[]>([]);
+  const [memberSelection, setMemberIds] = useState<string[]>([]);
   const singleTarget = stations.some((station) => station.id === singleSelection) ? singleSelection : '';
   const stationIds = stations.map((station) => station.id).filter((id) => multiSelection.includes(id));
+  const stationNames = new Map(stations.map((station) => [station.id, station.name]));
+  const eligibleMembers = staff.filter((member) => member.hasJoined && stationNames.has(member.stationId));
+  const selectedMembers = eligibleMembers.filter((member) => memberSelection.includes(member.id));
+  const selectedStationIds = mode === 'members'
+    ? [...new Set(selectedMembers.map((member) => member.stationId))]
+    : mode === 'multi' ? stationIds : singleTarget ? [singleTarget] : [];
   useEffect(() => {
     if (publishedId && publishedId === submittedId.current) {
       setText('');
@@ -58,7 +70,7 @@ export function Publish({
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (multi ? !stationIds.length : !singleTarget) return;
+    if (blocked || !selectedStationIds.length) return;
     const { date, time } = deadline;
     const ackDeadline = date && time ? parseLocalTime(date, time)?.getTime() ?? null : null;
     let issue = '';
@@ -84,7 +96,9 @@ export function Publish({
     submittedId.current = send({
       type: 'publish',
       payload: {
-        ...(multi ? { stationIds } : { stationId: singleTarget }),
+        ...(mode === 'members'
+          ? { memberIds: selectedMembers.map((member) => member.id) }
+          : mode === 'multi' ? { stationIds } : { stationId: singleTarget }),
         text,
         ackDeadline,
       },
@@ -96,22 +110,49 @@ export function Publish({
         <h2>发布指令</h2>
       </div>
       <form onSubmit={submit}>
-        {(stations.length > 1 || multi) && (
-          <div className="dispatch-mode" role="group" aria-label="发送范围">
-            <button
-              type="button"
-              aria-pressed={!multi}
-              disabled={blocked}
-              onClick={() => setMulti(false)}
-            >
-              单岗位
-            </button>
-            <button type="button" aria-pressed={multi} disabled={blocked} onClick={() => setMulti(true)}>
+        <div className="dispatch-mode" role="group" aria-label="发送范围">
+          <button type="button" aria-pressed={mode === 'single'} disabled={blocked} onClick={() => setMode('single')}>
+            单岗位
+          </button>
+          {(stations.length > 1 || mode === 'multi') && (
+            <button type="button" aria-pressed={mode === 'multi'} disabled={blocked} onClick={() => setMode('multi')}>
               多岗位
             </button>
-          </div>
-        )}
-        {multi ? (
+          )}
+          <button type="button" aria-pressed={mode === 'members'} disabled={blocked} onClick={() => setMode('members')}>
+            指定人员
+          </button>
+        </div>
+        {mode === 'members' ? (
+          <fieldset className="station-picker" disabled={blocked}>
+            <legend>选择收件人</legend>
+            {eligibleMembers.length ? (
+              <>
+                <div className="selection-summary">已选 {selectedMembers.length} 人，最多 {MAX_COMMAND_TARGETS} 人</div>
+                <div className="recipient-options">
+                  {eligibleMembers.map((member) => (
+                    <label key={member.id}>
+                      <input
+                        type="checkbox"
+                        value={member.id}
+                        checked={memberSelection.includes(member.id)}
+                        disabled={!memberSelection.includes(member.id) && selectedMembers.length >= MAX_COMMAND_TARGETS}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          setMemberIds(checked
+                            ? [...selectedMembers.map((item) => item.id), member.id]
+                            : memberSelection.filter((id) => id !== member.id));
+                        }}
+                      />
+                      {member.name} · {stationNames.get(member.stationId)}
+                    </label>
+                  ))}
+                </div>
+                <small>仅所选人员收到；同岗收件人分别回执，共同完成该岗任务。</small>
+              </>
+            ) : <p className="muted">工作人员领取本人的邀请后，即可在此选择。</p>}
+          </fieldset>
+        ) : mode === 'multi' ? (
           <fieldset className="station-picker" disabled={blocked}>
             <legend>目标岗位</legend>
             <div className="selection-summary">
@@ -173,6 +214,7 @@ export function Publish({
             </select>
           </label>
         )}
+        <DispatchIssues stations={stations} tasks={tasks} selectedStationIds={selectedStationIds} />
         <label>
           指令内容
           <textarea
@@ -183,7 +225,7 @@ export function Publish({
             disabled={blocked}
             onChange={(event) => setText(event.target.value)}
             maxLength={1000}
-            placeholder="写明需要所选岗位完成的现场任务"
+            placeholder="写明需要完成的现场任务"
           />
         </label>
         <div className="publish-deadline">
@@ -209,7 +251,7 @@ export function Publish({
           </div>
           <FormFeedback error message={deadlineError || deadlineFeedback} />
         </div>
-        <button className="primary wide" disabled={blocked || (multi ? !stationIds.length : !singleTarget)}>
+        <button className="primary wide" disabled={blocked || !selectedStationIds.length}>
           发布指令
         </button>
       </form>
@@ -219,10 +261,12 @@ export function Publish({
 
 export function ReadinessForm({
   station,
+  confirmArrivalOnReady,
   blocked,
   send,
 }: {
   station: Station;
+  confirmArrivalOnReady: boolean;
   blocked: boolean;
   send: SendAction;
 }) {
@@ -232,9 +276,10 @@ export function ReadinessForm({
     <section className="panel readiness-form">
       <div className="panel-heading">
         <h2>岗位情况</h2>
+        <span className={'pill ' + station.readiness}>{readinessLabel[station.readiness]}</span>
       </div>
       {station.readiness === 'ISSUE' && (
-        <p className="task-issue">岗位问题 · {station.note || '待处理'}</p>
+        <p className="task-issue">岗位问题 · {station.note || '待处理'} · {issueReporterLabel(station)}</p>
       )}
       <details className="station-update">
         <summary>更新岗位情况</summary>
@@ -261,6 +306,12 @@ export function ReadinessForm({
               ))}
             </select>
           </label>
+          {confirmArrivalOnReady && choice === 'READY' && (
+            <p className="muted">保存「已准备」也会记录你本人的首次到岗时间。</p>
+          )}
+          {(!confirmArrivalOnReady || choice !== 'READY') && (
+            <p className="muted">这里上报全岗的准备情况。每位工作人员的首次到岗时间单独记录。</p>
+          )}
           {choice === 'ISSUE' && (
             <label>
               问题说明 <small>可选</small>
@@ -312,7 +363,7 @@ export function AttendanceForm({
             disabled={blocked}
             onClick={() => send({ type: 'arrive', payload: {} })}
           >
-            已准备，确认到岗
+            确认本人到岗
           </button>
         )}
       </div>

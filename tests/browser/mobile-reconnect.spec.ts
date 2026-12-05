@@ -34,7 +34,7 @@ test('岗位恢复网络后补齐离线指令，人工确认才产生回执', as
     await worker.getByLabel('姓名或称呼').fill('虚构签到员');
     await worker.getByRole('button', { name: '加入岗位' }).click();
     await manager.getByRole('button', { name: '查看签到岗详情' }).click();
-    const ready = worker.getByRole('button', { name: '已准备，确认到岗' });
+    const ready = worker.getByRole('button', { name: '确认本人到岗' });
     await expect(ready).toBeEnabled();
     const earlierText = '请检查虚构签到表';
     await manager.getByLabel('指令内容').fill(earlierText);
@@ -95,7 +95,7 @@ test('浏览器误报离线时，岗位首次进入和手动重连都能同步�
     });
     expect(joined.status()).toBe(200);
     await page.goto(service.origin + '/station');
-    const ready = page.getByRole('button', { name: '已准备，确认到岗' });
+    const ready = page.getByRole('button', { name: '确认本人到岗' });
     await expect(page.getByRole('heading', { name: '虚构引导岗' })).toBeVisible();
     await expect(ready).toBeEnabled();
 

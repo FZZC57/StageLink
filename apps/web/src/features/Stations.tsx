@@ -454,16 +454,16 @@ export function Stations({
   return (
     <div className={'columns invite-layout' + (snapshot.stations.length ? '' : ' first-station')}>
       <section className="panel">
-        <h2>人员邀请</h2>
+        <h2>工作人员邀请</h2>
         <FormFeedback message={notice} />
         <details className="invite-instructions">
           <summary>人数调整与邀请说明</summary>
-          <p>一人一份邀请，每次可新增 1–{MAX_STAFF_INVITATIONS} 人。链接仅限使用一次。</p>
-          <p>需要减少人数时，在待加入人员的名额上选择「撤回名额」。</p>
+          <p>邀请下一位工作人员时，点击「生成人员邀请」新增名额。每次可新增 1–{MAX_STAFF_INVITATIONS} 人，请把不同的链接分别发给本人。</p>
+          <p>减少人手时，未领取的名额可以撤回，已加入的工作人员可以移出。</p>
           <p>本人换设备时，补发加入链接。本人用原称呼加入后，旧设备退出，到岗和回执记录保留。</p>
           <p>由另一人接班时，选择「更换成员」，将新邀请发给接班人，由接班人确认到岗。</p>
         </details>
-        {snapshot.stations.length === 0 && <p className="empty">请先添加一个岗位。</p>}
+        {snapshot.stations.length === 0 && <p className="empty">请先按现场工作职责添加岗位，再向各岗工作人员分发邀请。</p>}
         {snapshot.stations.map((station) => (
           <StationInvitations
             key={managerId + '/' + station.id}
@@ -482,10 +482,10 @@ export function Stations({
         <form onSubmit={create}>
           <label>
             岗位名称
-            <input name="name" required maxLength={80} />
+            <input name="name" required maxLength={80} placeholder="例如：入口签到、赛道引导、物资发放" />
           </label>
           <label>
-            岗位说明
+            岗位职责
             <textarea rows={3} name="description" maxLength={400} />
           </label>
           <button className="primary" disabled={blocked || pending}>

@@ -177,9 +177,12 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     const target = { commandId: publication.commandId };
     const note = '签到表缺一份';
     const problem = { ...target, note };
+    const reporter = (await worker.snapshot()).staff[0].name;
     expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(false);
     expect((await worker.submit(worker.message('ack', target))).ok).toBe(true);
     const report = worker.message('reportIssue', problem);
+    const reportTime = service.now() + 5000;
+    service.at(reportTime);
     expect((await worker.submit(report)).ok).toBe(true);
     expect((await worker.submit(report)).ok).toBe(true);
     expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(true);
@@ -189,6 +192,8 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     expect(blocked.tasks.find((t) => t.stationId === station.id)).toMatchObject({
       state: 'BLOCKED',
       issueNote: note,
+      issueReportedBy: reporter,
+      issueReportedAt: reportTime,
     });
     expect(blocked.tasks.find((t) => t.stationId === other.id)).toMatchObject({
       state: 'PENDING',
@@ -201,7 +206,9 @@ describe('真实 SQLite 与 WebSocket 的活动协同', () => {
     const resume = worker.message('resume', target);
     expect((await worker.submit(resume)).ok).toBe(true);
     expect((await worker.submit(resume)).ok).toBe(true);
-    expect((await worker.snapshot()).tasks).toMatchObject([{ state: 'ACKNOWLEDGED', issueNote: '' }]);
+    expect((await worker.snapshot()).tasks).toMatchObject([{
+      state: 'ACKNOWLEDGED', issueNote: '', issueReportedBy: null, issueReportedAt: null,
+    }]);
     expect((await worker.submit(worker.message('complete', target))).ok).toBe(true);
     expect((await worker.submit(worker.message('reportIssue', problem))).ok).toBe(false);
     const finished = await owner.snapshot();

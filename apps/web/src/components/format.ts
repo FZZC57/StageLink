@@ -20,6 +20,14 @@ export function attendanceLabel(member: StaffMember) {
   return member.hasJoined === false ? '待加入' : '待到岗';
 }
 
+export function issueReporterLabel(report: {
+  issueReportedBy?: string | null;
+  issueReportedAt?: number | null;
+}) {
+  const by = report.issueReportedBy ? '上报人：' + report.issueReportedBy : '上报人未记录';
+  return report.issueReportedAt == null ? by : by + ' · 上报于 ' + dateTime(report.issueReportedAt);
+}
+
 export const readinessLabel: Record<Station['readiness'], string> = {
   NOT_READY: '未准备',
   READY: '已准备',

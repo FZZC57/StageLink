@@ -78,7 +78,7 @@ export function InvitationLink({ invite, expired }: { invite: Invite; expired: b
             </p>
           </div>
         ) : (
-          <p>每个名额限一人使用，请让领取「{invite.name}」名额的成员用自己的设备打开。</p>
+          <p>请将「{invite.name}」的个人链接单独发给负责此项工作的人员，由本人打开。</p>
         )}
         {expired ? (
           <p className="feedback error" role="alert">

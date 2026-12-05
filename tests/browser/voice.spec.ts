@@ -78,6 +78,17 @@ test('虚构引导岗与负责人轮流对讲，切换到岗位任务仍可收�
       await page.getByRole('button', { name: '加入收听' }).click();
     }
     const talk = (page: Page) => page.getByRole('button', { name: '开始讲话' });
+    await member.getByText('单独呼叫', { exact: true }).click();
+    await member.getByLabel('同频道联系人').selectOption({ label: service.username });
+    await member.getByRole('button', { name: '发起呼叫' }).click();
+    await expect(manager.getByText('虚构引导员 邀请你单独对讲')).toBeVisible();
+    await manager.getByRole('button', { name: '接听', exact: true }).click();
+    await expect(member.getByText('只有你们两人能收听')).toBeVisible();
+    await talk(member).click();
+    await expect.poll(toManager).toBeGreaterThan(2);
+    await manager.getByRole('button', { name: '结束单独对讲' }).click();
+    await expect(member.locator('body')).toHaveAttribute('data-test-mic', 'closed');
+    await expect(member.getByText(/频道内\s*2\s*人/)).toBeVisible();
     await talk(manager).click();
     await expect.poll(toMember).toBeGreaterThan(2);
     await expect(member.locator('body')).toHaveAttribute('data-test-playback', 'active');
@@ -94,7 +105,7 @@ test('虚构引导岗与负责人轮流对讲，切换到岗位任务仍可收�
     const before = toMember();
     await talk(manager).click();
     await expect.poll(toMember).toBeGreaterThan(before + 2);
-    await member.getByRole('button', { name: '已准备，确认到岗' }).click();
+    await member.getByRole('button', { name: '确认本人到岗' }).click();
     await expect(member.getByRole('button', { name: '执行记录' })).toHaveCount(0);
     await expect(monitor).toContainText('正在讲话');
     await monitor.getByRole('button', { name: '返回对讲' }).click();

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { BusinessEvent, Operation, Session, Station, Task } from '@stagelink/contracts';
-import { recordEvent, requireActivity, requireManager, requireStation } from '../modules/activities.js';
+import { commandVisibleToMemberSql, recordEvent, requireActivity, requireManager, requireStation } from '../modules/activities.js';
 import type { Store } from '../persistence/store.js';
 import { DomainError, forbidden } from './errors.js';
 
@@ -56,6 +56,26 @@ export function expirePending(
   });
 }
 
+type PublishPayload = Extract<Operation, { type: 'publish' }>['payload'];
+
+function publishStations(db: Store, activityId: string, payload: PublishPayload) {
+  if (!('memberIds' in payload)) {
+    const ids = 'stationIds' in payload ? [...payload.stationIds].sort() : [payload.stationId];
+    return ids.map((id) => requireStation(db, activityId, id));
+  }
+  const members = db.all<{ id: string; name: string }>(
+    `SELECT s.id,s.name FROM station_members m JOIN stations s ON m.station_id=s.id
+     WHERE s.activity_id=? AND s.removed_at IS NULL AND m.has_joined=1
+       AND m.replaced_at IS NULL AND m.retired_at IS NULL
+       AND m.id IN (SELECT value FROM json_each(?)) ORDER BY s.id`,
+    activityId, JSON.stringify(payload.memberIds),
+  );
+  if (!members.length || members.length !== payload.memberIds.length) {
+    throw new DomainError('INVALID_RECIPIENTS', '部分收件人已不在当前活动的已加入名单中，请重新选择。', 409);
+  }
+  return [...new Map(members.map((station) => [station.id, station])).values()];
+}
+
 function publish(
   db: Store,
   op: Extract<Operation, { type: 'publish' }>,
@@ -64,13 +84,13 @@ function publish(
 ): Outcome {
   const { text, ackDeadline } = op.payload;
   // 所有岗位先核验，再写入：业务拒绝会保存为请求结果，不能留下部分分发。
-  const stations = targetIds(op.payload).map((stationId) =>
-    requireStation(db, op.activityId, stationId),
-  );
+  const stations = publishStations(db, op.activityId, op.payload);
   if (ackDeadline != null && ackDeadline <= now)
     throw new DomainError('DEADLINE_PASSED', '接单截止时间已到，请选择晚于服务器当前时间的时刻。');
   const id = randomUUID();
   db.run('INSERT INTO commands VALUES(?,?,?,?,?)', id, op.activityId, text, ackDeadline ?? null, now);
+  const recipients = 'memberIds' in op.payload ? JSON.stringify(op.payload.memberIds) : null;
+  if (recipients !== null) db.run('INSERT INTO member_addressed_commands(command_id) VALUES(?)', id);
   for (const station of stations) {
     db.run(
       "INSERT INTO command_targets(activity_id,command_id,station_id,status,tracks_members) VALUES(?,?,?,'PENDING',1)",
@@ -80,9 +100,12 @@ function publish(
     );
     db.run(
       `INSERT INTO command_member_receipts(command_id,station_id,member_id)
-       SELECT ?,station_id,id FROM station_members WHERE station_id=? AND replaced_at IS NULL AND retired_at IS NULL`,
+       SELECT ?,station_id,id FROM station_members WHERE station_id=? AND replaced_at IS NULL AND retired_at IS NULL
+         AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))`,
       id,
       station.id,
+      recipients,
+      recipients,
     );
     events.push(
       recordEvent(
@@ -103,13 +126,18 @@ function reportReadiness(
   db: Store,
   op: Extract<Operation, { type: 'ready' }>,
   station: Station,
+  memberId: string,
   now: number,
   events: BusinessEvent[],
 ): Outcome {
   const { readiness } = op.payload;
   const note = readiness === 'ISSUE' ? (op.payload.note ?? '') : '';
   if (station.readiness !== readiness || station.note !== note) {
-    db.run('UPDATE stations SET readiness=?,note=? WHERE id=?', readiness, note, station.id);
+    const reporter = readiness === 'ISSUE' ? memberName(db, station.id, memberId) : null;
+    db.run(
+      'UPDATE stations SET readiness=?,note=?,issue_reported_by=?,issue_reported_at=? WHERE id=?',
+      readiness, note, reporter, readiness === 'ISSUE' ? now : null, station.id,
+    );
     const stateLabel = { NOT_READY: '未准备', READY: '已准备', ISSUE: '有问题' }[readiness];
     events.push(
       recordEvent(
@@ -117,12 +145,19 @@ function reportReadiness(
         op.activityId,
         station.id,
         'station.readiness',
-        station.name + ' · ' + stateLabel + (note ? ' · ' + note : ''),
+        station.name + (reporter ? '（' + reporter + '）' : '') + ' · ' + stateLabel + (note ? ' · ' + note : ''),
         now,
       ),
     );
   }
   return { ok: true };
+}
+
+function memberName(db: Store, stationId: string, memberId: string) {
+  return db.one<{ name: string }>(
+    'SELECT name FROM station_members WHERE id=? AND station_id=?',
+    memberId, stationId,
+  )?.name ?? null;
 }
 
 function recordReceipt(
@@ -142,10 +177,11 @@ function recordReceipt(
      t.completed_at AS completedAt,c.ack_deadline AS ackDeadline,c.content AS text
      FROM command_targets t JOIN commands c ON c.id=t.command_id
      LEFT JOIN cancelled_targets cancelled ON cancelled.command_id=t.command_id AND cancelled.station_id=t.station_id
-     WHERE t.activity_id=? AND t.command_id=? AND t.station_id=?`,
+     WHERE t.activity_id=? AND t.command_id=? AND t.station_id=? AND ${commandVisibleToMemberSql('t.command_id')}`,
     op.activityId,
     commandId,
     station.id,
+    memberId,
   );
   if (!target) throw forbidden();
   if (target.state === 'CANCELLED')
@@ -211,23 +247,22 @@ function recordReceipt(
       summary = '报告完成 · ' + target.text;
       break;
   }
+  const name = memberName(db, station.id, memberId);
   if (target.state !== previousState) {
     db.run(
-      'UPDATE command_targets SET status=?,issue_note=?,acknowledged_at=?,completed_at=? WHERE command_id=? AND station_id=?',
+      `UPDATE command_targets SET status=?,issue_note=?,issue_reported_by=?,issue_reported_at=?,
+       acknowledged_at=?,completed_at=? WHERE command_id=? AND station_id=?`,
       target.state,
       target.issueNote,
+      target.state === 'BLOCKED' ? name : null,
+      target.state === 'BLOCKED' ? now : null,
       target.acknowledgedAt,
       target.completedAt,
       commandId,
       station.id,
     );
   }
-  const member = db.one<{ name: string }>(
-    'SELECT name FROM station_members WHERE id=? AND station_id=?',
-    memberId,
-    station.id,
-  );
-  const actor = member ? `${station.name}（${member.name}）` : station.name;
+  const actor = name ? `${station.name}（${name}）` : station.name;
   events.push(
     recordEvent(db, op.activityId, station.id, eventType, actor + ' ' + summary, now, commandId),
   );
@@ -256,6 +291,19 @@ function change(
       op.activityId,
     );
     if (!targets.length) throw new DomainError('INVALID_STATE', '没有可取消的执行中岗位', 409);
+    const activeStations = targets.map((target) => target.id);
+    let recipients: { stationIds: string[] } | { memberIds: string[] } = { stationIds: activeStations };
+    if (replacement && db.one('SELECT 1 FROM member_addressed_commands WHERE command_id=?', commandId)) {
+      const remaining = db.all<{ id: string }>(
+        `SELECT m.id FROM command_member_receipts r JOIN station_members m ON m.id=r.member_id
+         WHERE r.command_id=? AND r.station_id IN (SELECT value FROM json_each(?))
+           AND m.replaced_at IS NULL AND m.retired_at IS NULL`,
+        commandId, JSON.stringify(activeStations),
+      );
+      if (!remaining.length)
+        throw new DomainError('INVALID_RECIPIENTS', '原指令的指定人员均已离岗，可取消原指令后重新选人发布。', 409);
+      recipients = { memberIds: remaining.map((row) => row.id) };
+    }
     const next = replacement
       ? publish(
           db,
@@ -263,7 +311,7 @@ function change(
             ...op,
             type: 'publish',
             payload: {
-              stationIds: targets.map((t) => t.id),
+              ...recipients,
               text: replacement,
             },
           },
@@ -321,18 +369,12 @@ function change(
     if (op.type === 'arrive') return { ok: true };
   }
   return op.type === 'ready'
-    ? reportReadiness(db, op, station, now, events)
+    ? reportReadiness(db, op, station, session.actorId, now, events)
     : recordReceipt(db, op, station, session.actorId, now, events);
 }
 
 function operationKey(activityId: string, session: Session, requestId: string) {
   return [activityId, session.role + '/' + session.actorId, requestId];
-}
-
-type PublishPayload = Extract<Operation, { type: 'publish' }>['payload'];
-
-function targetIds(payload: PublishPayload) {
-  return ('stationIds' in payload ? [...payload.stationIds] : [payload.stationId]).sort();
 }
 
 function fingerprint(type: Operation['type'], payload: Operation['payload']) {
@@ -343,7 +385,14 @@ function fingerprint(type: Operation['type'], payload: Operation['payload']) {
 
 function requestFingerprints(op: Operation) {
   if (op.type !== 'publish') return [fingerprint(op.type, op.payload)];
-  const stationIds = targetIds(op.payload);
+  if ('memberIds' in op.payload) {
+    return [fingerprint(op.type, {
+      memberIds: [...op.payload.memberIds].sort(),
+      text: op.payload.text,
+      ackDeadline: op.payload.ackDeadline ?? null,
+    })];
+  }
+  const stationIds = ('stationIds' in op.payload ? [...op.payload.stationIds] : [op.payload.stationId]).sort();
   const payload = {
     ...(stationIds.length === 1 ? { stationId: stationIds[0] } : { stationIds }),
     text: op.payload.text,

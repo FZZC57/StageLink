@@ -22,13 +22,13 @@ export function Revise({
     }
   }, [successfulRequestId]);
   const stationNames = new Map(snapshot.stations.map((station) => [station.id, station.name]));
-  const choices = new Map<string, { text: string; stations: string[] }>();
+  const choices = new Map<string, { text: string; stations: string[]; directed: boolean }>();
   for (const task of snapshot.tasks) {
     const name = stationNames.get(task.stationId);
     if (!name || !['PENDING', 'ACKNOWLEDGED', 'BLOCKED'].includes(task.state)) continue;
     const choice = choices.get(task.id);
     if (choice) choice.stations.push(name);
-    else choices.set(task.id, { text: task.text, stations: [name] });
+    else choices.set(task.id, { text: task.text, stations: [name], directed: task.audience === 'members' });
   }
   if (!choices.size) return null;
   const selected = choices.get(commandId);
@@ -63,7 +63,7 @@ export function Revise({
             <option value="">选择原指令</option>
             {[...choices].map(([id, choice]) => (
               <option key={id} value={id}>
-                {choice.text} · {choice.stations[0]}
+                {choice.text} · {choice.directed && '指定人员 · '}{choice.stations[0]}
                 {choice.stations.length > 1 && '等 ' + choice.stations.length + ' 个岗位'} ·{' '}
                 {id.slice(0, 8)}
               </option>
@@ -72,6 +72,7 @@ export function Revise({
         </label>
         <fieldset key={selected ? commandId : ''} disabled={blocked || !selected}>
           {selected && <small>本次影响岗位：{selected.stations.join('、')}</small>}
+          {selected?.directed && <small>替代指令仍发给原收件人中在册的工作人员。</small>}
           <label>
             取消原因
             <input name="reason" required maxLength={300} />

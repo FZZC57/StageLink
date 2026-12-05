@@ -19,7 +19,7 @@
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/withdraw | 活动负责人，`{}`，撤回指定岗位尚未加入的名额 | 204，对应邀请立即失效，应到人数减少。重复撤回返回 204。成员已经加入时返回 409 MEMBER_JOINED |
 | POST /api/activities/:id/stations/:sid/invitations/:memberId/retire | 活动负责人，`{}`，移出已加入的指定成员 | 204，应到人数减少一人，原会话和邀请失效，保留历史到岗及回执。重复移出返回 204；已换下或尚未加入返回 409。 |
 | POST /api/activities/:id/stations/:sid/invite | 旧单人入口，活动负责人 | 200 一份人员邀请，含 `{url,expiresAt}`；每次新增一人，不替换同岗其他人 |
-| POST /api/join/preview | `{token}`，浏览器可携带当前岗位会话 | 200，返回当前浏览器的成员身份（可为空）和邀请状态。可用邀请附活动及岗位名称。预览不会兑换邀请或切换身份 |
+| POST /api/join/preview | `{token}`，浏览器可携带当前岗位会话 | 200，返回当前浏览器的成员身份（可为空）和邀请状态。可用邀请附活动、岗位名称及 purpose（join 新成员加入，recover 原成员恢复）。预览不会兑换邀请或切换身份 |
 | POST /api/join | `{token,name?,expectedActorId?}`，token 来自一次性链接 fragment，name 为去除首尾空白后的 1–80 字符称呼 | 200，设置该成员的岗位会话。新版页面提交预览时的成员 ID，未登录时传 `null`。身份已变更时返回 409 `STATION_SESSION_CHANGED`，页面重新核对后可再提交 |
 | GET /api/activities/:id/snapshot | 活动会话 | 200 授权视图与 throughSeq |
 | GET /api/activities/:id/requests/:requestId | 当前会话，只能核实自己在此活动提交的现场操作 | 200 原始 result；没有该请求时返回 404 REQUEST_NOT_FOUND |

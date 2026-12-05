@@ -14,17 +14,19 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 
 | 客户端 type | payload | 操作人、结果 |
 | --- | --- | --- |
-| publish | stationId 或 stationIds（二选一）、text、可选 ackDeadline（Unix 毫秒） | 负责人；创建一条指令及所有目标，返回一个 commandId |
+| publish | stationId、stationIds、memberIds 三选一，另含 text、可选 ackDeadline（Unix 毫秒） | 负责人创建一条指令并取得 commandId。memberIds 指定 1–50 名已加入、在册的工作人员 |
 | revise | commandId、reason（1–300 字符）、可选 replacement（1–1000 字符） | 负责人取消原指令中仍在执行的岗位目标。仅取消时返回原编号。提供替代内容时，在同一事务中向这些岗位发布新指令并返回新编号 |
-| arrive | `{}` | 「已准备，确认到岗」，保存本人的首次到岗时间，保留当前共享岗位情况 |
+| arrive | `{}` | 「确认本人到岗」，保存本人的首次到岗时间，保留当前共享岗位情况 |
 | ready | readiness，可选 note | 显式上报岗位情况。READY 同时登记操作者本人首次到岗；ISSUE 和 NOT_READY 保留已有到岗记录 |
 | ack | commandId | 本岗位接单；当前操作者属于本指令收件名单时，同时登记其个人回执。岗位已接单后其余收件人仍可确认 |
 | reportIssue | commandId、note（去除首尾空白后 1–300 字符） | 已确认的岗位说明困难，自己的目标转为 BLOCKED |
 | resume | commandId | 本岗位解决困难后恢复为 ACKNOWLEDGED |
-| complete | commandId | 本岗位任一工作人员对已确认的任务报告完成 |
+| complete | commandId | 全岗任务可由本岗工作人员报告完成。定向任务限本岗选中的工作人员操作 |
 | sync | 整帧为 `{"type":"sync"}` | 请求本身份的全量视图 |
 
 `stationIds` 为 1–50 个不重复的岗位 ID，不能与 `stationId` 同时出现；空列表、重复 ID、缺少目标或多余字段均不符合协议。单条消息仍受 8192 字节限制。目标必须全部属于本活动，任一不存在或跨活动目标导致整次业务拒绝，结果为 `ok:false, code:FORBIDDEN`，不会部分发布。所有合法目标、发布事件与请求结果在一个事务里提交；每个目标独立产生 `command.published` 事件。
+
+指定 `memberIds` 时，由服务端核验每位收件人并确定所属岗位。各目标岗位共享一份执行进度，每位收件人分别回执。定向任务在快照中带有 `audience:"members"`，快照、实时事件和历史查询都按收件人过滤。改令时仅向原目标中仍在册的收件人分发替代内容。
 
 同一操作者在同一活动用原 `requestId` 重试时，目标列表顺序不影响幂等；省略期限与 `null` 等价，`stationIds:["station-1"]` 与 `stationId:"station-1"` 等价。服务端兼容升级前已保存的单岗位请求指纹。同编号改变目标集合、文字或期限，返回 `IDEMPOTENCY_CONFLICT`；同内容的原请求返回已有结果，不新增指令、目标或事件。首次业务拒绝也会保存结果；修正目标后需用新的请求编号。
 
@@ -58,11 +60,11 @@ v0.2 扩展 `publish.payload` 支持多岗位，增加个人到岗 `arrive` 与�
 
 `snapshot.attendance` 为 `{stationId, invitedCount, arrivedCount}` 数组，`snapshot.staff` 为 `{id, stationId, name, invitedAt, arrivedAt, inviteExpiresAt, inviteVersion, hasJoined}` 数组。`id` 为成员 ID，`hasJoined` 表示该成员曾经兑换邀请。`inviteVersion` 是当前邀请的公开标识，补发时会更换。旧服务可能省略这两个字段。`arrivedAt:null` 表示本人尚未确认到岗，`inviteExpiresAt:null` 表示当前没有未兑换邀请。时间为 Unix 毫秒，旧库迁移成员的 `invitedAt:0` 表示历史邀请时间未知。过期邀请保留原到期时间，负责人仍可撤回未领用的名额。
 
-总控按自定义岗位展示 `arrivedCount / invitedCount`，展开后可查名单与指令回执。新增或撤回名额改变该岗应到人数。`online` 继续提供协议层的有效连接信息。
+负责人总览将各在用岗位的 `arrivedCount` 和 `invitedCount` 分别相加，显示全场工作人员已到与应到人数，同时列出各岗明细。新增或撤回名额同步改变该岗和全场的应到人数。展开具体岗位，可查每条指令的已回执、未回执名单。`online` 表示有效连接情况，个人到岗取自持久化的 `arrivedAt`。
 
 负责人更换成员时，服务端提交 `staff.replaced` 事件。新快照的 `staff` 和到岗统计只包含当前在册成员。原成员在换班前指令中的回执仍携带原 `memberId` 和确认时间，另带 `memberName` 和 `replaced: true`。换班前尚未确认的记录保留在历史名单里，换班后的新指令发给接班人。
 
-困难上报和恢复分别产生 `command.issueReported` 与 `command.resumed` 事件。目标行在 BLOCKED 状态保留 `issueNote`。恢复执行时清空当前说明，原说明留在执行记录，首次确认时间保持不变。处于 BLOCKED 的岗位应先恢复，再提交完成回执。其他收件岗位独立处理各自的目标。
+困难上报和恢复分别产生 `command.issueReported` 与 `command.resumed` 事件。目标行在 BLOCKED 状态保留 `issueNote`。岗位上报 ISSUE 或指令进入 BLOCKED 时，对应快照的 `issueReportedBy`、`issueReportedAt` 记录上报人的称呼和服务端时间（Unix 毫秒）。重试保留首次生效的报告。旧记录的来源或时间未知时取 null，旧服务可能省略这两个字段。岗位情况恢复或指令恢复执行时清空当前报告，原说明仍可查看执行记录。处于 BLOCKED 的岗位应先恢复，再提交完成回执。其他收件岗位独立处理各自的目标。
 
 ```json
 {"type":"event","event":{"eventId":"event-7","type":"command.acknowledged","activityId":"activity-a","seq":7,"serverTime":1796200000000,"payload":{"stationId":"station-1","commandId":"command-1","summary":"入口签到 确认收到 · 请核对签到名单"}}}
@@ -87,6 +89,8 @@ v0.2 本轮继续使用完整快照和原请求核实，恢复后的多岗位状
 
 `/ws/voice?activityId=…&stationId=…&role=…` 是独立的语音连接。服务端核对网页来源、角色会话、活动和岗位归属。负责人一次选择一个岗位，岗位成员只能进入自己所属的频道。
 
-加入后，服务端发送 `state`，其中 `listeners` 是含本人在内的参与人数，同一负责人或岗位成员打开多个标签页只算一人。`speaker` 是发言人称呼，`selfSpeaking` 表示当前连接持有发言权。频道至少有两位参与者时，发言端可发送 `{"type":"talk"}` 申请讲话。其他人全部离开时，服务端释放发言权。每个二进制帧携带 40 ms 单声道 PCM，即 640 个 16 kHz 有符号小端 16 位采样，共 1280 字节。服务器将音频转发给同频道其他参与者的收听终端。
+加入后，服务端发送 `state`，其中 `listeners` 是当前收听范围内含本人在内的人数，同一身份多开收听页只算一人。`speaker` 是发言人称呼，`selfSpeaking` 表示当前连接持有发言权。岗位频道至少有两人时，发言端发送 `{"type":"talk"}` 申请讲话，由服务端处理先到的申请。其他听众全部离开后释放话筒。每个二进制帧携带 40 ms 单声道 PCM，即 640 个 16 kHz 有符号小端 16 位采样，共 1280 字节。
+
+支持单独对讲的页面在连接地址附加 `calls=1`。服务端的 `contacts` 列出同岗频道里可呼叫的身份。发起人发送 `{type:"invite",participant}`，对方的收听页收到含通话编号的邀请。对方在任一页发送 `{type:"accept",callId}` 后建立双人对讲，只有发起和接听的两条连接可交换私聊语音。两人轮流发言，岗位频道中的其余人可以同时对讲。私聊的 `talk` 和 `release` 携带通话编号，过期编号的申请会被丢弃。任一方可发送 `{type:"end",callId}` 拒绝、取消或挂断。邀请有效期 30 秒，通话中任一端离线或会话撤销都会结束该通话。
 
 发言者发送 `{"type":"release"}`、离开、连续 3 秒未送达音频，或单次发言满 30 秒时，服务器交还发言权。声音和频道状态只在内存中流转。断线后重新加入时从当前发言开始收听。正式指令的人工确认仍须在岗位任务中操作。

@@ -1,13 +1,16 @@
 import { useId, useState } from 'react';
 import type { Snapshot, StaffMember, Station } from '@stagelink/contracts';
-import { attendanceLabel } from '../components/format';
+import { attendanceLabel, issueReporterLabel, readinessLabel } from '../components/format';
 import { TaskList } from './TaskList';
 
-function StationRow({ station, snapshot }: { station: Station; snapshot: Snapshot }) {
+function StationRow({ station, snapshot, live }: { station: Station; snapshot: Snapshot; live: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const detailId = useId();
   const attendance = snapshot.attendance.find((item) => item.stationId === station.id);
   const members = expanded ? snapshot.staff.filter((member) => member.stationId === station.id) : [];
+  const tasks = expanded ? snapshot.tasks.filter((task) => task.stationId === station.id) : [];
+  const connectionLabel = !live ? '岗位连接情况待同步'
+    : snapshot.online.includes(station.id) ? '有岗位终端连接' : '当前无岗位终端连接';
   return (
     <article className="station-row" data-station-id={station.id}>
       <h3>
@@ -32,15 +35,22 @@ function StationRow({ station, snapshot }: { station: Station; snapshot: Snapsho
         {expanded && (
           <>
             {station.description && <p className="muted">{station.description}</p>}
+            <p className="muted">
+              {connectionLabel} · 岗位准备状态：{readinessLabel[station.readiness]}
+            </p>
             {station.readiness === 'ISSUE' && (
-              <p className="task-issue">岗位问题 · {station.note || '待处理'}</p>
+              <p className="task-issue">
+                岗位问题 · {station.note || '待处理'} · {issueReporterLabel(station)}
+              </p>
             )}
-            <h3>到岗名单</h3>
-            <MemberList members={members} />
-            <TaskList
-              tasks={snapshot.tasks.filter((task) => task.stationId === station.id)}
-              members={members}
-            />
+            <details className="station-fold">
+              <summary>到岗名单 <small>{members.length} 人</small></summary>
+              <MemberList members={members} />
+            </details>
+            <details className="station-fold" open>
+              <summary>指令与回执 <small>{tasks.length} 条</small></summary>
+              <TaskList tasks={tasks} members={members} embedded />
+            </details>
           </>
         )}
       </div>
@@ -66,11 +76,19 @@ function MemberList({ members }: { members: StaffMember[] }) {
 
 export function StationOverview({
   snapshot,
+  live,
   onAddStation,
 }: {
   snapshot: Snapshot;
+  live: boolean;
   onAddStation: () => void;
 }) {
+  let arrived = 0;
+  let expected = 0;
+  for (const station of snapshot.attendance) {
+    arrived += station.arrivedCount;
+    expected += station.invitedCount;
+  }
   return (
     <section className="panel station-overview">
       <div className="panel-heading">
@@ -84,11 +102,17 @@ export function StationOverview({
           </button>
         </>
       ) : (
-        <div className="station-list">
-          {snapshot.stations.map((station) => (
-            <StationRow key={station.id} station={station} snapshot={snapshot} />
-          ))}
-        </div>
+        <>
+          <div className="staff-attendance" role="group" aria-label="工作人员到岗">
+            <span>工作人员到岗</span>
+            <strong>已到 {arrived} / 应到 {expected} 人</strong>
+          </div>
+          <div className="station-list">
+            {snapshot.stations.map((station) => (
+              <StationRow key={station.id} station={station} snapshot={snapshot} live={live} />
+            ))}
+          </div>
+        </>
       )}
     </section>
   );

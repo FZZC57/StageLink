@@ -12,7 +12,8 @@ import type { Store } from '../persistence/store.js';
 import { DomainError, forbidden } from '../domain/errors.js';
 
 const activityColumns = "id,name,type AS kind,location,NULLIF(starts_at,'') AS startsAt,description";
-const stationColumns = 'id,activity_id AS activityId,name,description,readiness,note';
+const stationColumns = `id,activity_id AS activityId,name,description,readiness,note,
+  issue_reported_by AS issueReportedBy,issue_reported_at AS issueReportedAt`;
 
 export function requireManager(session: Session) {
   if (session.role !== 'manager') throw forbidden();
@@ -153,6 +154,17 @@ export function createStation(
   });
 }
 
+// 岗位权限之外，定向指令只向发布时固定的收件人开放。非指令事件没有 commandId。
+export function commandVisibleToMemberSql(commandId: 'c.id' | 't.command_id' | '?' | "json_extract(payload,'$.commandId')") {
+  return `NOT EXISTS (
+    SELECT 1 FROM member_addressed_commands direct WHERE direct.command_id=${commandId}
+      AND NOT EXISTS (
+        SELECT 1 FROM command_member_receipts receipt
+        WHERE receipt.command_id=direct.command_id AND receipt.member_id=?
+      )
+  )`;
+}
+
 export function listEvents(
   db: Store,
   activityId: string,
@@ -164,11 +176,13 @@ export function listEvents(
   const rows = db.all<Omit<BusinessEvent, 'payload'> & { payload: string }>(
     `SELECT event_id AS eventId, activity_id AS activityId,seq,server_time AS serverTime,type,payload
      FROM events WHERE activity_id=? AND (? IS NULL OR station_id=?) AND seq<?
+       ${session.role === 'station' ? 'AND ' + commandVisibleToMemberSql("json_extract(payload,'$.commandId')") : ''}
      ORDER BY seq DESC LIMIT ?`,
     activityId,
     session.stationId,
     session.stationId,
     beforeSeq ?? Number.MAX_SAFE_INTEGER,
+    ...(session.role === 'station' ? [session.actorId] : []),
     limit,
   );
   return rows.map((row) => ({ ...row, payload: JSON.parse(row.payload) as BusinessEvent['payload'] }));
@@ -192,9 +206,11 @@ export function snapshot(db: Store, activityId: string, session: Session, online
     const receiptOwner = session.role === 'station' ? session.actorId : null;
     const rows = db.all<Omit<Task, 'memberReceipts'> & { memberReceipts: string | null }>(
       `SELECT c.id,t.station_id AS stationId,c.content AS text,c.ack_deadline AS ackDeadline,
+       CASE WHEN direct.command_id IS NOT NULL THEN 'members' END AS audience,
        CASE WHEN cancelled.command_id IS NOT NULL THEN 'CANCELLED' ELSE t.status END AS state,
        rev.reason AS cancelReason,newer.content AS replacementText,older.content AS originalText,
-       t.issue_note AS issueNote,c.created_at AS createdAt,
+       t.issue_note AS issueNote,t.issue_reported_by AS issueReportedBy,t.issue_reported_at AS issueReportedAt,
+       c.created_at AS createdAt,
        t.acknowledged_at AS acknowledgedAt,t.completed_at AS completedAt,
        CASE WHEN t.tracks_members=1 THEN (
          SELECT json_group_array(CASE WHEN m.retired_at IS NOT NULL
@@ -211,20 +227,25 @@ export function snapshot(db: Store, activityId: string, session: Session, online
            AND (? IS NULL OR r.member_id=?)
        ) END AS memberReceipts
        FROM commands c JOIN command_targets t ON c.id=t.command_id JOIN stations s ON s.id=t.station_id
+       LEFT JOIN member_addressed_commands direct ON direct.command_id=c.id
        LEFT JOIN cancelled_targets cancelled ON cancelled.command_id=c.id AND cancelled.station_id=t.station_id
        LEFT JOIN command_revisions rev ON rev.command_id=cancelled.command_id
        LEFT JOIN commands newer ON newer.id=rev.replacement_id
        LEFT JOIN command_revisions prev ON prev.replacement_id=c.id
        LEFT JOIN commands older ON older.id=prev.command_id
-       WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?) ORDER BY c.created_at DESC,c.rowid DESC,t.station_id`,
+       WHERE c.activity_id=? AND (? IS NULL OR t.station_id=?)
+         ${session.role === 'station' ? 'AND ' + commandVisibleToMemberSql('c.id') : ''}
+       ORDER BY c.created_at DESC,c.rowid DESC,t.station_id`,
       receiptOwner,
       receiptOwner,
       activityId,
       session.stationId,
       session.stationId,
+      ...(session.role === 'station' ? [session.actorId] : []),
     );
-    const tasks = rows.map(({ memberReceipts, ...task }) => ({
+    const tasks = rows.map(({ memberReceipts, audience, ...task }) => ({
       ...task,
+      ...(audience && { audience }),
       memberReceipts:
         memberReceipts === null ? null : (JSON.parse(memberReceipts) as Task['memberReceipts']),
     }));

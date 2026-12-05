@@ -117,8 +117,8 @@ describe('人员邀请、成员会话与旧库迁移', () => {
         JSON.stringify({ ok: true }),
       );
     const extraColumns: Record<string, string> = {
-      command_targets: ", '' AS issue_note,0 AS tracks_members",
-      stations: ', NULL AS removed_at',
+      command_targets: ", '' AS issue_note,0 AS tracks_members,NULL AS issue_reported_by,NULL AS issue_reported_at",
+      stations: ', NULL AS removed_at,NULL AS issue_reported_by,NULL AS issue_reported_at',
     };
     const preserved = Object.fromEntries(
       ['users', 'activities', 'stations', 'commands', 'command_targets', 'events', 'requests'].map(
@@ -293,8 +293,8 @@ describe('人员邀请、成员会话与旧库迁移', () => {
   });
 
   it('个人准备保留同岗问题，显式上报岗位已准备与本人到岗一起提交', () => {
-    const [a, b] = createInvitations(db, activityId, stationId, 2, 30, 1000).invitations.map((invite) =>
-      resolveSession(db, digest(join(db, invite.token, 40, 1000).secret), 40),
+    const [a, b] = createInvitations(db, activityId, stationId, 2, 30, 1000).invitations.map((invite, index) =>
+      resolveSession(db, digest(join(db, invite.token, 40, 1000, index === 0 ? '虚构小林' : '虚构小陈').secret), 40),
     );
     const ready: Extract<Operation, { type: 'ready' }> = {
       protocolVersion: 1,
@@ -309,6 +309,10 @@ describe('人员邀请、成员会话与旧库迁移', () => {
       payload: { readiness: 'ISSUE', note: '缺少桌椅' },
     };
     expect(applyOperation(db, issue, a, () => 45).result.ok).toBe(true);
+    const currentStation = () => snapshot(db, activityId, owner, []).stations[0];
+    expect(currentStation()).toMatchObject({ issueReportedBy: '虚构小林', issueReportedAt: 45 });
+    expect(applyOperation(db, issue, b, () => 46).events).toEqual([]);
+    expect(currentStation()).toMatchObject({ issueReportedBy: '虚构小林', issueReportedAt: 45 });
     expect(member(a.actorId)?.arrivedAt).toBeNull();
 
     const arrive: Operation = { ...ready, type: 'arrive', requestId: 'arrive', payload: {} };
@@ -326,8 +330,10 @@ describe('人员邀请、成员会话与旧库迁移', () => {
 
     expect(applyOperation(db, ready, a, () => 60).result.ok).toBe(true);
     expect(stationState()).toEqual({ readiness: 'READY', note: '' });
+    expect(currentStation()).toMatchObject({ issueReportedBy: null, issueReportedAt: null });
     const laterIssue = { ...issue, requestId: 'issue-again' };
-    expect(applyOperation(db, laterIssue, a, () => 70).result.ok).toBe(true);
+    expect(applyOperation(db, laterIssue, b, () => 70).result.ok).toBe(true);
+    expect(currentStation()).toMatchObject({ issueReportedBy: '虚构小陈', issueReportedAt: 70 });
     expect(member(a.actorId)?.arrivedAt).toBe(60);
     expect(member(b.actorId)?.arrivedAt).toBe(48);
     expect(db.one("SELECT count(*) AS n FROM events WHERE type='staff.arrived'")).toEqual({ n: 2 });

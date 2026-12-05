@@ -11,7 +11,7 @@ test('负责人移出已到岗成员，新指令和应到人数更新，原回�
     await member.goto(station.url);
     await member.getByLabel('姓名或称呼').fill('虚构裁判甲');
     await member.getByRole('button', { name: '加入岗位' }).click();
-    await member.getByRole('button', { name: '已准备，确认到岗' }).click();
+    await member.getByRole('button', { name: '确认本人到岗' }).click();
     await manager.goto(service.origin + '/?activity=' + activity.id);
     await manager.getByLabel('用户名').fill(service.username);
     await manager.getByLabel('密码').fill(service.password);

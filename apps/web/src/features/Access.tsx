@@ -105,13 +105,13 @@ function StationAccess({ token, onSession, sessionEnded, hasStationSession }: Ac
   }
   const title =
     invitation?.state === 'available'
-      ? '加入' + invitation.stationName
+      ? (invitation.purpose === 'recover' ? '恢复' : '加入') + invitation.stationName
       : invitation?.state === 'current'
         ? '返回岗位'
         : '加入执行岗位';
   const description =
     invitation?.state === 'available'
-      ? invitation.activityName
+      ? invitation.activityName + ' · 工作人员邀请'
       : invitation?.state === 'current'
         ? '你已在这个浏览器加入此岗位。'
         : undefined;
@@ -130,8 +130,8 @@ function StationAccess({ token, onSession, sessionEnded, hasStationSession }: Ac
         <form className="access-fields" onSubmit={submit} method="post">
           {current && (
             <p className="access-identity">
-              此浏览器当前是「{current.memberName}」（{current.stationName}
-              ）。确认加入后，其他岗位标签页也会切换到新身份。
+              此浏览器已登录「{current.memberName}」（{current.stationName}）。填写本次受邀人的姓名并确认后，
+              此浏览器的岗位页面将切换身份。两人的名额、到岗和回执分别保留。
             </p>
           )}
           <div className="access-field-group">
@@ -148,7 +148,9 @@ function StationAccess({ token, onSession, sessionEnded, hasStationSession }: Ac
             </div>
           </div>
           <p className="access-hints" id="access-name-hint">
-            请填写这份邀请接收人的称呼。本人换设备时，填写首次加入时的称呼。
+            {invitation.purpose === 'recover'
+              ? '这是本人换设备用的链接。请填写首次加入时的称呼，以恢复原有记录。'
+              : '请填写本次受邀工作人员的称呼。每份邀请对应一个人员名额。'}
           </p>
           <button className="primary wide" disabled={pending}>
             {pending ? '正在加入…' : current ? '确认切换并加入' : '加入岗位'}
@@ -174,9 +176,9 @@ function StationAccess({ token, onSession, sessionEnded, hasStationSession }: Ac
         />
       )}
       <FormFeedback error message={error} />
-      {current && (
-        <p className={invitation?.state === 'current' ? 'access-fields' : 'access-alternative'}>
-          <a href="/station" className={invitation?.state === 'current' ? 'primary wide' : undefined}>
+      {current && invitation?.state === 'current' && (
+        <p className="access-fields">
+          <a href="/station" className="primary wide">
             以「{current.memberName}」返回{current.stationName}
           </a>
         </p>
@@ -229,7 +231,7 @@ function ManagerAccess({ mode, managerSearch = '', sessionEnded = false, onSessi
     <AccessSheet
       title={registering ? '注册负责人账号' : '负责人登录'}
       description={
-        registering ? '注册后即可创建活动、邀请组员。' : '登录后即可管理活动、岗位和现场指令。'
+        registering ? '创建活动后，可为现场工作人员分配岗位。' : '安排工作人员到岗，向各岗位发布指令并查看回执。'
       }
     >
       {sessionEnded && <FormFeedback error message="当前负责人会话已失效，请重新登录。" />}

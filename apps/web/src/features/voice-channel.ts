@@ -1,5 +1,5 @@
 import { VOICE_FRAME_SAMPLES, VOICE_SAMPLE_RATE, voiceServerMessageSchema } from '@stagelink/contracts';
-import type { Session } from '@stagelink/contracts';
+import type { Session, VoiceState } from '@stagelink/contracts';
 import captureModule from './voice-capture.js?url&no-inline';
 
 type ChannelView = {
@@ -8,9 +8,13 @@ type ChannelView = {
   listeners: number;
   speaker: string | null;
   notice: string;
+  contacts: VoiceState['contacts'];
+  call: NonNullable<VoiceState['call']> | null;
 };
 
-const idle: ChannelView = { phase: 'idle', mic: 'off', listeners: 0, speaker: null, notice: '' };
+const idle: ChannelView = {
+  phase: 'idle', mic: 'off', listeners: 0, speaker: null, notice: '', contacts: undefined, call: null,
+};
 
 function micError(error: unknown) {
   const name = error instanceof DOMException ? error.name : '';
@@ -31,6 +35,7 @@ export class VoiceChannel {
   private captureAttempt = 0;
   private encoderReady: Promise<void> | null = null;
   private playAt = 0;
+  private playing = new Set<AudioBufferSourceNode>();
   private joinTimer?: number;
 
   constructor(
@@ -71,6 +76,7 @@ export class VoiceChannel {
         activityId: this.activityId,
         stationId: this.stationId,
         role: this.role,
+        calls: '1',
       }).toString();
       const socket = new WebSocket(url);
       this.socket = socket;
@@ -92,6 +98,15 @@ export class VoiceChannel {
             return;
           }
           window.clearTimeout(this.joinTimer);
+          const previous = this.view.call;
+          const call = message.call ?? null;
+          if (previous?.id !== call?.id || previous?.phase !== call?.phase) {
+            this.stopMic();
+            if (previous?.phase === 'active' || call?.phase === 'active') this.stopPlayback();
+            this.update({ mic: 'off', notice: previous && !call
+              ? previous.phase === 'active' ? '单独对讲已结束，已回到岗位频道。' : '对讲邀请已结束。'
+              : '' });
+          }
           if (message.listeners < 2 && this.view.mic !== 'off') {
             this.release();
             this.update({ notice: '其他成员已离开，麦克风已关闭。' });
@@ -102,7 +117,8 @@ export class VoiceChannel {
             this.stopMic();
             this.update({ mic: 'off', notice: '本次讲话已结束。' });
           }
-          this.update({ phase: 'joined', listeners: message.listeners, speaker: message.speaker });
+          this.update({ phase: 'joined', listeners: message.listeners, speaker: message.speaker,
+            call, contacts: message.contacts });
         } catch {
           this.leave('语音数据异常，请重新加入收听。');
         }
@@ -124,11 +140,33 @@ export class VoiceChannel {
     const source = audio.createBufferSource();
     source.buffer = buffer;
     source.connect(audio.destination);
-    source.onended = () => source.disconnect();
+    this.playing.add(source);
+    source.onended = () => {
+      this.playing.delete(source);
+      source.disconnect();
+    };
     const start = this.playAt >= now ? this.playAt : now + 0.04;
     source.start(start);
     this.playAt = start + buffer.duration;
   }
+
+  private stopPlayback() {
+    for (const source of this.playing) source.stop();
+    this.playing.clear();
+    this.playAt = 0;
+  }
+
+  invite = (participant: string) => {
+    if (this.socket?.readyState === WebSocket.OPEN && !this.view.call && this.view.mic === 'off')
+      this.socket.send(JSON.stringify({ type: 'invite', participant }));
+  };
+
+  answer = (type: 'accept' | 'end') => {
+    if (this.view.call && this.socket?.readyState === WebSocket.OPEN) {
+      this.release();
+      this.socket.send(JSON.stringify({ type, callId: this.view.call.id }));
+    }
+  };
 
   talk = async () => {
     const audio = this.context;
@@ -137,6 +175,7 @@ export class VoiceChannel {
       !audio ||
       socket?.readyState !== WebSocket.OPEN ||
       this.view.listeners < 2 ||
+      (this.view.call && this.view.call.phase !== 'active') ||
       this.view.mic !== 'off' ||
       this.view.speaker !== null
     )
@@ -184,7 +223,7 @@ export class VoiceChannel {
           socket.send(data);
       };
       this.update({ mic: 'asking' });
-      socket.send(JSON.stringify({ type: 'talk' }));
+      socket.send(JSON.stringify({ type: 'talk', callId: this.view.call?.id }));
     } catch (error) {
       if (attempt !== this.captureAttempt) return;
       this.stopMic();
@@ -215,13 +254,14 @@ export class VoiceChannel {
     const requested = this.view.mic === 'asking' || this.view.mic === 'on';
     this.stopMic();
     if (requested && this.socket?.readyState === WebSocket.OPEN)
-      this.socket.send(JSON.stringify({ type: 'release' }));
+      this.socket.send(JSON.stringify({ type: 'release', callId: this.view.call?.id }));
     this.update({ mic: 'off' });
   };
 
   leave = (notice = '') => {
     window.clearTimeout(this.joinTimer);
     this.stopMic();
+    this.stopPlayback();
     const socket = this.socket;
     this.socket = null;
     socket?.close();

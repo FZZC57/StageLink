@@ -13,7 +13,7 @@ test('换人保持一个名额，新人重新到岗，历史指令显示原成�
     await first.goto(station.url);
     await first.getByLabel('姓名或称呼').fill('虚构小林');
     await first.getByRole('button', { name: '加入岗位' }).click();
-    await first.getByRole('button', { name: '已准备，确认到岗' }).click();
+    await first.getByRole('button', { name: '确认本人到岗' }).click();
 
     await manager.goto(service.origin + '/?activity=' + activity.id);
     await manager.getByLabel('用户名').fill(service.username);
@@ -53,9 +53,9 @@ test('换人保持一个名额，新人重新到岗，历史指令显示原成�
     await next.goto(newLink);
     await next.getByLabel('姓名或称呼').fill('虚构小周');
     await next.getByRole('button', { name: '加入岗位' }).click();
-    await expect(next.getByRole('button', { name: '已准备，确认到岗' })).toBeEnabled();
+    await expect(next.getByRole('button', { name: '确认本人到岗' })).toBeEnabled();
     await expect(roster).toContainText('到岗 0 / 1 人');
-    await next.getByRole('button', { name: '已准备，确认到岗' }).click();
+    await next.getByRole('button', { name: '确认本人到岗' }).click();
     await expect(roster).toContainText('到岗 1 / 1 人');
 
     await manager.getByRole('button', { name: '现场总览' }).click();
@@ -152,9 +152,8 @@ test('同一浏览器连续打开同岗邀请，只有确认加入后才切换�
     await tab.goto(next.url);
     await expect(tab.getByLabel('姓名或称呼')).toBeVisible();
     await expect(tab.getByRole('button', { name: '确认切换并加入' })).toBeVisible();
-    await tab.getByRole('link', { name: '以「虚构小林」返回签到岗' }).click();
-    await expect(tab.locator('.personal-attendance')).toContainText('虚构小林');
-    await tab.goto(next.url);
+    await expect(tab.getByRole('link', { name: '以「虚构小林」返回签到岗' })).toHaveCount(0);
+    await expect(page.locator('.personal-attendance')).toContainText('虚构小林');
     await tab.getByLabel('姓名或称呼').fill('虚构小周');
     await tab.getByRole('button', { name: '确认切换并加入' }).click();
     await expect(tab).toHaveURL(service.origin + '/station');
@@ -162,7 +161,7 @@ test('同一浏览器连续打开同岗邀请，只有确认加入后才切换�
     await expect(page.locator('.personal-attendance')).toContainText('虚构小周');
     await tab.goto(first.url);
     await expect(tab.getByRole('alert')).toContainText('链接已失效或已使用');
-    await expect(tab.getByRole('link', { name: '以「虚构小周」返回签到岗' })).toBeVisible();
+    await expect(tab.getByRole('link', { name: '以「虚构小周」返回签到岗' })).toHaveCount(0);
     await expect(tab.getByText('虚构小林', { exact: false })).toHaveCount(0);
     await tab.close();
     await page.close();
@@ -176,7 +175,7 @@ test('邀请页恢复网络后可重试，身份变化需重新确认且不消�
   try {
     const activity = await service.activity('虚构演练', '课程测试');
     const first = await service.station(activity.id, '虚构引导岗');
-    const second = await service.station(activity.id, '虚构运动员');
+    const second = await service.station(activity.id, '虚构赛道引导');
     await page.route('**/api/join/preview?*', (route) => route.abort(), { times: 1 });
     await page.goto(second.url);
     await page.getByRole('button', { name: '重新核对邀请' }).click();
@@ -188,7 +187,8 @@ test('邀请页恢复网络后可重试，身份变化需重新确认且不消�
     await page.getByLabel('姓名或称呼').fill('虚构小周');
     await page.getByRole('button', { name: '加入岗位', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('身份已变化');
-    await expect(page.getByRole('link', { name: '以「虚构小林」返回虚构引导岗' })).toBeVisible();
+    await expect(page.getByText(/此浏览器已登录「虚构小林」/)).toBeVisible();
+    await expect(page.getByRole('link', { name: '以「虚构小林」返回虚构引导岗' })).toHaveCount(0);
     await page.getByLabel('姓名或称呼').fill('虚构小周');
     await page.getByRole('button', { name: '确认切换并加入' }).click();
     await expect(page.locator('.personal-attendance')).toContainText('虚构小周');

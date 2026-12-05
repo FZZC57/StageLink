@@ -26,7 +26,7 @@ function seed(db: Store, username?: string) {
     const owner: Session = { role: 'manager', actorId: user.id, stationId: null, activityId: null };
     const examples = [
       { name: '校园讲座', kind: '讲座', location: '报告厅', stations: ['入口签到', '会场协调'] },
-      { name: '迎新活动', kind: '迎新', location: '学生活动中心', stations: ['报到引导', '物资领取'] },
+      { name: '迎新活动', kind: '迎新', location: '学生活动中心', stations: ['报到引导', '物资发放'] },
     ];
     for (const example of examples) {
       const activity = createActivity(
