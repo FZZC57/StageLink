@@ -2,7 +2,7 @@
 
 An event manager assigns work to stations, such as the hosts or the sound crew. A station is a team with a shared duty. Each crew member has a separate identity. Audience registration and ticketing are outside the project.
 
-The examples use two fictional hosts, A and B. Use separate browser profiles for simultaneous staff sessions. The links point to related tests. The checks below describe expected behaviour.
+The checks use two fictional hosts, A and B. Give each a separate browser profile. Two tabs in the same profile share a staff session.
 
 ## Access and staffing
 
@@ -36,9 +36,9 @@ Each worker checks in once. Marking a station ready also records the reporting w
 
 If two active members at one station use the same name, each can read a short identifier in the attendance view. The manager can match it to the recipient list, receipts and voice contacts. [Same-name workflow](../tests/browser/duplicate-names.spec.ts)
 
-Send up to 1,000 characters to 1–50 distinct stations or 1–50 named staff who have joined and remain on the roster. A station task uses the roster at publication. Each station shares its progress and each recipient acknowledges individually.
+A manager can send an instruction of up to 1,000 characters to 1–50 stations or to 1–50 named staff members who have joined and remain on the roster. The server records the recipients at dispatch. Each station tracks one task status, while each recipient confirms receipt separately.
 
-**Check.** A accepts before the deadline and finishes afterwards. B can still acknowledge. A first acceptance at the deadline is too late. Send the next task to B alone and verify that A cannot see or act on it. [Deadlines](../tests/domain/multi-station.test.ts) and [individual receipts](../tests/integration/staff.test.ts)
+**Check.** Have A accept before the deadline and finish afterwards. B can still acknowledge the task. On a fresh task, a station that first tries to accept at the deadline is too late. Send the next task to B alone and verify that A cannot see or act on it. [Deadlines](../tests/domain/multi-station.test.ts) and [individual receipts](../tests/integration/staff.test.ts)
 
 ### R6. Uncertain results
 
@@ -70,13 +70,13 @@ Upgrades preserve existing instructions, receipts, saved results, valid sessions
 
 A blocked task requires a reason of 1–300 characters. A general station issue allows an optional note of up to 300 characters.
 
-**Check.** A reports a problem after accepting work. The manager sees A’s name, the reason and the time. A must resume before completing the task. The earlier report remains in the history. [Issue reporting](../tests/browser/field-workflow.spec.ts) and [state changes](../tests/integration/workflow.test.ts)
+**Check.** A reports a problem after accepting work. The manager sees A’s name, the reason and the time. The station must resume work before anyone can mark the task complete. The earlier report remains in the history. [Issue reporting](../tests/browser/field-workflow.spec.ts) and [state changes](../tests/integration/workflow.test.ts)
 
 ### R11. Station voice and private calls
 
 Staff join their own station channel. A manager can select a station. Only one person speaks at a time in each conversation. A turn ends on release, disconnection, three seconds without audio frames or 30 seconds of speaking. Unanswered calls expire after 30 seconds.
 
-**Check.** The manager listens while A and B request the microphone together. Only one voice reaches the manager. End that turn. Once B accepts A’s private call, the manager receives none of their audio. StageLink neither records audio nor treats speech as a task receipt. [Voice routing](../tests/integration/voice.test.ts)
+**Check.** The manager listens while A and B request the microphone together. Only one voice reaches the manager. End that turn. Once B accepts A’s private call, the manager receives none of their audio. StageLink relays audio without storing it. A spoken reply leaves the task receipt pending. [Voice routing](../tests/integration/voice.test.ts)
 
 ### R12. Revisions, closure and export
 
