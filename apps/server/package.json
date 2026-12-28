@@ -13,7 +13,7 @@
   "dependencies": {
     "@stagelink/contracts": "*",
     "@fastify/cookie": "^11.0.0",
-    "@fastify/static": "^8.0.0",
+    "@fastify/static": "^11.0.0",
     "@fastify/websocket": "^11.0.0",
     "better-sqlite3": "^11.10.0",
     "fastify": "^5.0.0",

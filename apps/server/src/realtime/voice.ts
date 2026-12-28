@@ -105,13 +105,22 @@ export class VoiceRooms {
         selfSpeaking: floor.speaker === peer,
       };
       if (peer.acceptsCalls) {
-        state.contacts = call ? [] : Array.from(contacts, ([participant, name]) => ({ participant, name }))
-          .filter((entry) => entry.participant !== peer.participant);
-        state.call = call ? {
-          id: call.id,
-          name: (call.caller === peer ? call.callee : call.caller).name,
-          phase: call.accepted ? 'active' : call.caller === peer ? 'outgoing' : 'incoming',
-        } : null;
+        if (floor.speaker) state.speakerParticipant = floor.speaker.participant;
+        if (call) {
+          const outgoing = call.caller === peer;
+          const other = outgoing ? call.callee : call.caller;
+          state.contacts = [];
+          state.call = {
+            id: call.id,
+            participant: other.participant,
+            name: other.name,
+            phase: call.accepted ? 'active' : outgoing ? 'outgoing' : 'incoming',
+          };
+        } else {
+          state.call = null;
+          state.contacts = Array.from(contacts, ([participant, name]) => ({ participant, name }))
+            .filter((entry) => entry.participant !== peer.participant);
+        }
       }
       this.send(peer, JSON.stringify(state));
     }

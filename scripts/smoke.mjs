@@ -24,6 +24,7 @@ const env = {
   HOST: '127.0.0.1',
   PORT: String(port),
   NODE_ENV: 'test',
+  MANAGER_REGISTRATION_CODE: '',
   PUBLIC_BASE_URL: origin,
   ALLOWED_ORIGINS: origin,
 };

@@ -246,10 +246,12 @@ export const voiceStateSchema = z.object({
   type: z.literal('state'),
   listeners: z.number().int().positive(),
   speaker: z.string().nullable(),
+  speakerParticipant: z.string().optional(),
   selfSpeaking: z.boolean(),
   contacts: z.array(z.object({ participant: z.string(), name: z.string() })).optional(),
   call: z.object({
     id: z.string(),
+    participant: z.string().optional(),
     name: z.string(),
     phase: z.enum(['outgoing', 'incoming', 'active']),
   }).nullable().optional(),

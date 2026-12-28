@@ -7,6 +7,7 @@ type ChannelView = {
   mic: 'off' | 'opening' | 'asking' | 'on';
   listeners: number;
   speaker: string | null;
+  speakerParticipant?: string;
   notice: string;
   contacts: VoiceState['contacts'];
   call: NonNullable<VoiceState['call']> | null;
@@ -118,7 +119,7 @@ export class VoiceChannel {
             this.update({ mic: 'off', notice: '本次讲话已结束。' });
           }
           this.update({ phase: 'joined', listeners: message.listeners, speaker: message.speaker,
-            call, contacts: message.contacts });
+            speakerParticipant: message.speakerParticipant, call, contacts: message.contacts });
         } catch {
           this.leave('语音数据异常，请重新加入收听。');
         }

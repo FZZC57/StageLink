@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gosu && rm -rf 
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATABASE_PATH=/app/data/store/stagelink.sqlite
 COPY --from=dependencies /app/node_modules ./node_modules
+COPY --from=dependencies /app/apps/server ./apps/server
 COPY package.json ./
 COPY apps/server/dist ./apps/server/dist
 COPY apps/web/dist ./apps/web/dist

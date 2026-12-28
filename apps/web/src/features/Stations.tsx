@@ -155,6 +155,8 @@ function StationInvitations({
         setNotice('已撤回「' + member.name + '」的名额。');
       } else if (action === 'retire') {
         setNotice('已将「' + member.name + '」移出岗位，应到人数减少 1 人。');
+      } else if (invite && member.hasJoined && member.name !== invite.name) {
+        setNotice('已补发给「' + member.name + '」。换设备时请填写原称呼「' + invite.name + '」，无需输入系统编号。');
       } else {
         setNotice(
           member.hasJoined

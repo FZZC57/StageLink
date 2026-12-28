@@ -89,10 +89,12 @@ describe('虚构活动的岗位语音对讲', () => {
     expect(first.state?.call?.phase).toBe('outgoing');
     second.control('accept', { callId });
     await expect.poll(() => first.state?.call?.phase).toBe('active');
+    expect(first.state?.call?.participant).toBe(target);
     await expect.poll(() => third.state?.listeners).toBe(2);
     first.control('talk', { callId });
     owner.control('talk');
     await expect.poll(() => first.state?.selfSpeaking && owner.state?.selfSpeaking).toBe(true);
+    await expect.poll(() => first.state?.speakerParticipant).toBe(second.state?.call?.participant);
     const privateAudio = Buffer.alloc(1280, 0x11);
     const publicAudio = Buffer.alloc(1280, 0x22);
     first.socket.send(privateAudio);
@@ -168,6 +170,33 @@ describe('虚构活动的岗位语音对讲', () => {
     await expect.poll(() => answerTab.audio).toEqual([audio]);
     expect(standby.audio).toEqual([]);
     expect(standby.state?.speaker).toBeNull();
+  });
+
+  it.each([
+    { size: 1279, frames: 1, code: 1003, reason: 'invalid PCM frame' },
+    { size: 1280, frames: 41, code: 1008, reason: 'audio rate' },
+  ])('虚构岗位语音：$size 字节 × $frames 帧被关闭时，任务连接仍可收发', async ({
+    size, frames, code, reason,
+  }) => {
+    const activity = await service.activity('虚构语音异常演练', '测试');
+    const station = await service.station(activity.id, '虚构主持岗');
+    const cookie = await station.join();
+    const tasks = await Peer.connect(service, activity.id, cookie);
+    try {
+      const listener = await open(activity.id, station.id, 'manager', service.owner);
+      const speaker = await open(activity.id, station.id, 'station', cookie);
+      const closed = once(speaker.socket, 'close');
+      speaker.control('talk');
+      for (let i = 0; i < frames; i++) speaker.socket.send(Buffer.alloc(size));
+      const [status, message] = await closed;
+      expect([status, message.toString()]).toEqual([code, reason]);
+      await expect.poll(() => listener.state?.listeners).toBe(1);
+      expect(listener.audio).toHaveLength(frames - 1);
+      expect((await tasks.submit(tasks.message('arrive', {}))).ok).toBe(true);
+      expect((await tasks.snapshot()).staff[0].arrivedAt).toBe(service.now());
+    } finally {
+      await tasks.close();
+    }
   });
 
   it('校验会话、来源、活动负责人及岗位归属', async () => {

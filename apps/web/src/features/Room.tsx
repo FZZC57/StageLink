@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from '@stagelink/contracts';
 import { RoomConnection, phaseLabel } from '../realtime/connection';
 import { FormFeedback } from '../components/FormFeedback';
-import { activityStartTime } from '../components/format';
+import { activityStartTime, displayRoster } from '../components/format';
 import { AttendanceForm, Publish, ReadinessForm } from './Tasks';
 import { StationOverview } from './StationOverview';
 import { TaskList } from './TaskList';
@@ -38,7 +38,8 @@ export function Room({
   useEffect(() => {
     if (state.phase === 'unauthorized') void checkSession();
   }, [state.phase, checkSession]);
-  const snapshot = state.snapshot;
+  const roster = useMemo(() => displayRoster(state.snapshot?.staff ?? []), [state.snapshot?.staff]);
+  const snapshot = state.snapshot && { ...state.snapshot, staff: roster.members };
   const manager = session.role === 'manager';
   const station = snapshot?.stations.find((item) => item.id === session.stationId);
   const member = snapshot?.staff.find((item) => item.id === session.actorId);
@@ -159,6 +160,7 @@ export function Room({
           activityId={activityId}
           session={session}
           stations={snapshot.stations}
+          contactName={roster.contactName}
           expanded={view === 'voice'}
           openVoice={() => setView('voice')}
         />

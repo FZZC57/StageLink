@@ -37,7 +37,7 @@ export class Peer {
 
   private lastError?: Error;
 
-  static async connect(service: TestService, activityId: string, cookie: string) {
+  static async connect(service: Pick<TestService, 'origin'>, activityId: string, cookie: string) {
     const url =
       service.origin.replace(/^http/, 'ws') + '/ws?activityId=' + encodeURIComponent(activityId);
     const peer = new Peer(activityId, url, service.origin, cookie);

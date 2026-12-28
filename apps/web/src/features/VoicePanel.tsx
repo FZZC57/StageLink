@@ -10,10 +10,13 @@ import type { Session, Station } from '@stagelink/contracts';
 import { VoiceChannel } from './voice-channel';
 import './voice.css';
 
+type ContactName = (stationId: string, participant: string | undefined, name: string) => string;
+
 function ChannelControls({
   activityId,
   station,
   role,
+  contactName,
   expanded,
   openVoice,
   children,
@@ -21,6 +24,7 @@ function ChannelControls({
   activityId: string;
   station: Station;
   role: Session['role'];
+  contactName: ContactName;
   expanded: boolean;
   openVoice: () => void;
   children: ReactNode;
@@ -32,7 +36,11 @@ function ChannelControls({
   const view = useSyncExternalStore(channel.subscribe, channel.read);
   const [target, setTarget] = useState('');
   const contact = view.contacts?.find((item) => item.participant === target);
-  const call = view.call;
+  const call = view.call && {
+    ...view.call,
+    name: contactName(station.id, view.call.participant, view.call.name),
+  };
+  const speaker = view.speaker && contactName(station.id, view.speakerParticipant, view.speaker);
   useLayoutEffect(() => {
     if (!expanded && channel.read().mic !== 'off') channel.release();
   }, [channel, expanded]);
@@ -69,7 +77,7 @@ function ChannelControls({
             : call?.phase === 'incoming' ? call.name + ' 邀请单独对讲'
             : call?.phase === 'outgoing' ? '正在呼叫' + call.name
             : call?.phase === 'active' ? '与' + call.name + ' 单独对讲'
-            : view.speaker ? view.speaker + ' 正在讲话' : '正在收听'}
+            : speaker ? speaker + ' 正在讲话' : '正在收听'}
         </span>
         <div className="button-row">
           <button className="text-button" onClick={openVoice}>
@@ -97,8 +105,8 @@ function ChannelControls({
               : call?.phase === 'outgoing' ? '等待' + call.name + '接听'
               : view.mic === 'on'
               ? '你正在讲话'
-              : view.speaker
-                ? view.speaker + ' 正在讲话'
+              : speaker
+                ? speaker + ' 正在讲话'
                 : view.listeners === 1
                   ? '正在等其他成员加入'
                   : call?.phase === 'active' ? '只有你们两人能收听' : '频道空闲'}
@@ -148,7 +156,9 @@ function ChannelControls({
                 <select value={contact?.participant ?? ''} onChange={(event) => setTarget(event.target.value)}>
                   <option value="">选择一人</option>
                   {view.contacts.map((person) => (
-                    <option key={person.participant} value={person.participant}>{person.name}</option>
+                    <option key={person.participant} value={person.participant}>
+                      {contactName(station.id, person.participant, person.name)}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -181,12 +191,14 @@ export function VoicePanel({
   activityId,
   session,
   stations,
+  contactName,
   expanded,
   openVoice,
 }: {
   activityId: string;
   session: Session;
   stations: Station[];
+  contactName: ContactName;
   expanded: boolean;
   openVoice: () => void;
 }) {
@@ -208,6 +220,7 @@ export function VoicePanel({
       activityId={activityId}
       station={station}
       role={session.role}
+      contactName={contactName}
       expanded={expanded}
       openVoice={openVoice}
     >
